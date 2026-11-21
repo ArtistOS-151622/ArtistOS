@@ -126,6 +126,62 @@ test("with COOKIE_DOMAIN set, the shared-domain cookie is expired as well", asyn
   }
 })
 
+test("logged-in /login drops the query, so ?next= can't nest", async () => {
+  const res = await visit("/login?next=%2Fdashboard%3Fnext%3D%252Fdashboard", `artist_session=${valid}`)
+  assert.equal(res.status, 307)
+  const url = new URL(res.location!)
+  assert.equal(url.pathname, "/dashboard")
+  assert.equal(url.search, "")
+})
+
+test("/login?expired=1 clears even a cookie this guard accepts, and stays on /login", async () => {
+  process.env.COOKIE_DOMAIN = ".artistos.in"
+  try {
+    const res = await visit("/login?expired=1&next=%2Fdashboard", `artist_session=${valid}`)
+    assert.equal(res.status, 200)
+    assert.ok(res.setCookie.some((h) => expires("artist_session")(h) && !h.includes("Domain=")))
+    assert.ok(res.setCookie.some((h) => expires("artist_session")(h) && h.includes("Domain=.artistos.in")))
+
+    const noCookie = await visit("/login?expired=1")
+    assert.equal(noCookie.status, 200)
+    assert.deepEqual(noCookie.setCookie, [])
+  } finally {
+    delete process.env.COOKIE_DOMAIN
+  }
+})
+
+test("with COOKIE_DOMAIN set, a valid host-only session is moved to the shared domain", async () => {
+  process.env.COOKIE_DOMAIN = ".artistos.in"
+  try {
+    const res = await visit("/dashboard", `artist_session=${valid}`)
+    assert.equal(res.status, 200)
+    assert.ok(res.setCookie.some((h) => expires("artist_session")(h) && !h.includes("Domain=")), "host-only expired")
+    const moved = res.setCookie.find((h) => h.startsWith(`artist_session=${valid};`))
+    assert.ok(moved, "same token re-set")
+    assert.ok(moved.includes("Domain=.artistos.in") && moved.includes("HttpOnly") && moved.includes("SameSite=Lax"))
+    const maxAge = Number(/Max-Age=(\d+)/.exec(moved)![1])
+    assert.ok(maxAge > 0 && maxAge <= 60 * 60 * 24 * 365, "Max-Age follows the token's exp")
+
+    // Logged-in visit to /login: redirect carries the migration too.
+    const login = await visit("/login", `artist_session=${valid}`)
+    assert.ok(login.setCookie.some((h) => h.startsWith(`artist_session=${valid};`) && h.includes("Domain=.artistos.in")))
+  } finally {
+    delete process.env.COOKIE_DOMAIN
+  }
+})
+
+test("with duplicates, the last valid value is the one moved to the shared domain", async () => {
+  const newer = createArtistToken({ ...artist, artist_name: "Newer" })
+  process.env.COOKIE_DOMAIN = ".artistos.in"
+  try {
+    const res = await visit("/dashboard", `artist_session=${valid}; artist_session=${newer}; artist_session=${foreignToken()}`)
+    assert.ok(res.setCookie.some((h) => h.startsWith(`artist_session=${newer};`) && h.includes("Domain=.artistos.in")))
+    assert.ok(!res.setCookie.some((h) => h.startsWith(`artist_session=${valid};`)))
+  } finally {
+    delete process.env.COOKIE_DOMAIN
+  }
+})
+
 test("shared portfolio links stay public", async () => {
   assert.equal((await visit("/portfolio/shared/abc")).status, 200)
 })

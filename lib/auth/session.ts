@@ -189,6 +189,21 @@ export function getArtistSessionFromCookies(cookieHeader: string | null | undefi
   return null
 }
 
+/**
+ * The last `artist_session` cookie value that verifies, with its `exp` (unix seconds).
+ * Browsers list older cookies first, so with duplicates this is the newest one.
+ */
+export function getLastValidArtistCookie(cookieHeader: string | null | undefined): { token: string; exp: number } | null {
+  const values = getAllCookieValues(cookieHeader, ARTIST_SESSION_COOKIE)
+  for (let i = values.length - 1; i >= 0; i--) {
+    const token = values[i]
+    if (!verifyArtistToken(token)) continue
+    const exp = Number(decodeSignedToken(token)?.exp)
+    if (Number.isFinite(exp)) return { token, exp }
+  }
+  return null
+}
+
 /** True when any `admin_session` cookie value verifies. */
 export function hasValidAdminCookie(cookieHeader: string | null | undefined): boolean {
   return getAllCookieValues(cookieHeader, ADMIN_SESSION_COOKIE).some((value) => verifyAdminToken(value))

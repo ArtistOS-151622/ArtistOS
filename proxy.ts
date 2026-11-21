@@ -8,6 +8,7 @@ import {
   getAllCookieValues,
   getArtistSession,
   getArtistSessionFromCookies,
+  getLastValidArtistCookie,
   hasValidAdminCookie,
 } from "@/lib/auth/session"
 import { checkIsReadOnly } from "@/lib/auth/subscription"
@@ -26,7 +27,10 @@ const protectedPrefixes = [
   "/billing",
 ]
 
-const EXPIRED_COOKIE_ATTRIBUTES = "Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT"
+/** Set by the axios client's 401 redirect (lib/api/client.ts): /login?expired=1. */
+const SESSION_EXPIRED_PARAM = "expired"
+
+const EXPIRED_COOKIE_ATTRIBUTES ="Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT"
 
 /**
  * Expires a session cookie that no longer verifies, so a redirect to a login page
@@ -41,6 +45,35 @@ function clearSessionCookie(response: NextResponse, name: string) {
   response.headers.append("Set-Cookie", `${name}=; ${EXPIRED_COOKIE_ATTRIBUTES}`)
   const domain = process.env.COOKIE_DOMAIN
   if (domain) response.headers.append("Set-Cookie", `${name}=; Domain=${domain}; ${EXPIRED_COOKIE_ATTRIBUTES}`)
+}
+
+/**
+ * Moves a verified artist session onto the shared parent domain (COOKIE_DOMAIN).
+ *
+ * Sessions from the old same-origin Next login are host-only on www.artistos.in, and
+ * the browser never sends those to api.artistos.in: the page guard accepts them but
+ * every API call 401s. Expiring the host-only cookie and re-setting the same token
+ * with Domain= keeps the user logged in across the cutover. Idempotent: for a cookie
+ * that's already on the shared domain, it re-sets the same value and expiry.
+ * Remove once no pre-cutover sessions can remain (their exp has passed).
+ */
+function withSessionOnSharedDomain(response: NextResponse, cookieHeader: string | null) {
+  const domain = process.env.COOKIE_DOMAIN
+  if (!domain) return response
+
+  const session = getLastValidArtistCookie(cookieHeader)
+  if (!session) return response
+
+  const maxAge = session.exp - Math.floor(Date.now() / 1000)
+  if (maxAge <= 0) return response
+
+  const secure = process.env.NODE_ENV === "production" ? "; Secure" : ""
+  response.headers.append("Set-Cookie", `${ARTIST_SESSION_COOKIE}=; ${EXPIRED_COOKIE_ATTRIBUTES}`)
+  response.headers.append(
+    "Set-Cookie",
+    `${ARTIST_SESSION_COOKIE}=${encodeURIComponent(session.token)}; Domain=${domain}; Path=/; Max-Age=${maxAge}; HttpOnly; SameSite=Lax${secure}`
+  )
+  return response
 }
 
 /** Returns `response`, first expiring `name` when the request carried one that didn't verify. */
@@ -131,20 +164,34 @@ export async function proxy(request: NextRequest) {
   const isAuthPage = pathname === "/" || pathname.startsWith("/login") || pathname.startsWith("/signup")
 
   if (isArtistPage || isAuthPage) {
+    // The API rejected the session (axios 401 → /login?expired=1). Whatever this guard
+    // thinks of the cookie, drop it and show the login page: bouncing back to
+    // /dashboard here is what loops when the API and this guard disagree.
+    if (pathname === "/login" && request.nextUrl.searchParams.has(SESSION_EXPIRED_PARAM)) {
+      const response = NextResponse.next()
+      if (getAllCookieValues(cookieHeader, ARTIST_SESSION_COOKIE).length > 0) {
+        clearSessionCookie(response, ARTIST_SESSION_COOKIE)
+      }
+      return response
+    }
+
     const artist = getArtistSessionFromCookies(cookieHeader)
 
     if (isArtistPage && !artist) {
       return withStaleCookieCleared(redirectToLogin(request), ARTIST_SESSION_COOKIE, cookieHeader, false)
     }
 
-    // Already logged in: skip the login/signup/landing pages.
+    // Already logged in: skip the login/signup/landing pages. Drop the query so a
+    // stray ?next= can't nest on every hop.
     if (isAuthPage && artist) {
       const url = request.nextUrl.clone()
       url.pathname = "/dashboard"
-      return NextResponse.redirect(url)
+      url.search = ""
+      return withSessionOnSharedDomain(NextResponse.redirect(url), cookieHeader)
     }
 
-    return withStaleCookieCleared(NextResponse.next(), ARTIST_SESSION_COOKIE, cookieHeader, Boolean(artist))
+    if (artist) return withSessionOnSharedDomain(NextResponse.next(), cookieHeader)
+    return withStaleCookieCleared(NextResponse.next(), ARTIST_SESSION_COOKIE, cookieHeader, false)
   }
 
   // Mutating API Check for Read-Only Mode

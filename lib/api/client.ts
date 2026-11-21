@@ -69,7 +69,16 @@ function redirectToLogin(path: string) {
 
   redirectingToLogin = true
   const target = new URL(loginPath, window.location.origin)
-  if (!isAdmin) target.searchParams.set("next", `${window.location.pathname}${window.location.search}`)
+  if (!isAdmin) {
+    // proxy.ts drops the artist cookie on /login?expired=1 instead of bouncing back to
+    // the page (which loops whenever the page guard accepts a cookie the API rejects).
+    const back = new URLSearchParams(window.location.search)
+    back.delete("next")
+    back.delete("expired")
+    const query = back.toString()
+    target.searchParams.set("expired", "1")
+    target.searchParams.set("next", `${window.location.pathname}${query ? `?${query}` : ""}`)
+  }
   window.location.assign(target.toString())
 }
 
