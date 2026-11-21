@@ -9,17 +9,16 @@ import { logger } from "#src/utils/logger.js"
  * WhatsApp OTP for login/signup, and the admin's delete-artist 2FA.
  *
  * State lives entirely in the whatsapp_otps table (one row per phone):
- * - max 2 sends per 1-hour window (initial + 1 resend),
- * - max 3 wrong attempts per code; after the 1st code is exhausted the user must
- *   resend; after the 2nd the phone is locked for 1 hour (locked_until).
+ * - no limit on sends (the client enforces a 30 s resend cooldown; the per-IP auth
+ *   rate limit in middlewares/rate-limit.js still applies),
+ * - max 3 wrong attempts per code, then the user must resend. Numbers are never
+ *   locked; `locked_until` is cleared on every send and successful verify.
  */
 
 export const OTP_EXPIRY_MINUTES = 10
 export const OTP_COOLDOWN_SECONDS = 30
 export const MAX_OTP_ATTEMPTS = 3
-export const MAX_OTP_SENDS = 2
 export const MAX_ATTEMPTS_PER_OTP = 3
-export const LOCKOUT_DURATION_MS = 60 * 60 * 1000
 export const TEST_USER_OTP = "123456"
 export const ADMIN_SECURITY_PHONE = "9313202075"
 
@@ -28,19 +27,10 @@ const REGISTRATION_TOKEN_TTL_MS = 60 * 60 * 1000
 const REGISTRATION_PURPOSE = "register_profile"
 const OTP_TABLE = "whatsapp_otps"
 
-const LOCKED_MESSAGE = (minutesLeft) =>
-  `This mobile number is locked for 1 hour due to multiple failed attempts. Please contact admin or try after ${minutesLeft} minute(s).`
-const BOTH_CODES_EXHAUSTED_MESSAGE =
-  "Too many failed attempts (3/3 on both OTPs). This mobile number is locked for 1 hour. Please contact admin or try after 1 hour."
-
 const log = logger.child({ feature: "otp" })
 
 /** Last 10 digits: the form phones are stored in. */
 const normalizePhone = (phone) => String(phone).replace(/\D/g, "").slice(-10)
-
-const minutesUntil = (ms) => Math.max(1, Math.ceil((ms - Date.now()) / (60 * 1000)))
-
-const isLocked = (record) => Boolean(record?.locked_until && new Date(record.locked_until).getTime() > Date.now())
 
 export async function isTestUser(phone, existingSupabase) {
   if (!phone) return false
@@ -146,30 +136,20 @@ export async function sendAdminDeleteOtp(otp) {
 
 // --- Database state ------------------------------------------------------------------------
 
-/** → { isLocked, minutesLeft?, sendCount, canResend } */
+/** → { isLocked: false, sendCount, canResend: true }. Numbers are never locked and sends are unlimited. */
 export async function checkPhoneLockoutStatus(phone) {
   const clean = normalizePhone(phone)
   try {
-    const { data: record, error } = await createAdminClient()
+    const { data: record } = await createAdminClient()
       .from(OTP_TABLE)
-      .select("send_count, locked_until, last_sent_at")
+      .select("send_count")
       .eq("phone", clean)
       .order("created_at", { ascending: false })
       .limit(1)
       .maybeSingle()
 
-    if (error || !record) return { isLocked: false, sendCount: 0, canResend: true }
-
-    if (isLocked(record)) {
-      const lockMs = new Date(record.locked_until).getTime()
-      return { isLocked: true, minutesLeft: minutesUntil(lockMs), sendCount: record.send_count || 2, canResend: false }
-    }
-
-    const lastSentMs = new Date(record.last_sent_at || Date.now()).getTime()
-    if (Date.now() - lastSentMs > LOCKOUT_DURATION_MS) return { isLocked: false, sendCount: 0, canResend: true }
-
-    const sendCount = typeof record.send_count === "number" ? record.send_count : 1
-    return { isLocked: false, sendCount, canResend: sendCount < MAX_OTP_SENDS }
+    const sendCount = typeof record?.send_count === "number" ? record.send_count : 0
+    return { isLocked: false, sendCount, canResend: true }
   } catch {
     return { isLocked: false, sendCount: 0, canResend: true }
   }
@@ -184,9 +164,9 @@ export async function clearPhoneLockout(phone) {
 }
 
 /**
- * Stores a newly generated OTP (one row per phone; older duplicates are removed),
- * enforcing the lockout and the 2-sends-per-hour limit.
- * → { success, error?, isLocked?, lockedUntil?, sendCount, canResend }
+ * Stores a newly generated OTP (one row per phone; older duplicates are removed).
+ * No send limit: every call replaces the code and resets its attempts.
+ * → { success, error?, sendCount, canResend }
  */
 export async function persistOtpInDatabase(phone, otpHash, expiresAt) {
   const clean = normalizePhone(phone)
@@ -195,7 +175,7 @@ export async function persistOtpInDatabase(phone, otpHash, expiresAt) {
     const supabase = createAdminClient()
     const { data: existingRecords, error: queryErr } = await supabase
       .from(OTP_TABLE)
-      .select("id, send_count, locked_until, last_sent_at, attempts")
+      .select("id, send_count")
       .eq("phone", clean)
       .order("created_at", { ascending: false })
 
@@ -205,34 +185,8 @@ export async function persistOtpInDatabase(phone, otpHash, expiresAt) {
 
     if (existingRecords && existingRecords.length > 0) {
       const primary = existingRecords[0]
-
-      if (isLocked(primary)) {
-        const lockMs = new Date(primary.locked_until).getTime()
-        return {
-          success: false,
-          isLocked: true,
-          lockedUntil: new Date(lockMs),
-          sendCount: primary.send_count || 2,
-          canResend: false,
-          error: LOCKED_MESSAGE(minutesUntil(lockMs)),
-        }
-      }
-
-      const lastSentMs = new Date(primary.last_sent_at || Date.now()).getTime()
-      let sendCount = typeof primary.send_count === "number" ? primary.send_count : 0
-      if (Date.now() - lastSentMs > LOCKOUT_DURATION_MS) sendCount = 0 // window passed
-
-      if (sendCount >= MAX_OTP_SENDS) {
-        return {
-          success: false,
-          isLocked: false,
-          sendCount,
-          canResend: false,
-          error: "Maximum OTP requests reached (2/2). Please contact admin or try again after 1 hour.",
-        }
-      }
-
-      const nextSendCount = sendCount + 1
+      // Informational only (no limit is enforced on it).
+      const nextSendCount = (typeof primary.send_count === "number" ? primary.send_count : 0) + 1
       const { error: updateErr } = await supabase
         .from(OTP_TABLE)
         .update({
@@ -259,7 +213,7 @@ export async function persistOtpInDatabase(phone, otpHash, expiresAt) {
           )
       }
 
-      return { success: true, sendCount: nextSendCount, canResend: nextSendCount < MAX_OTP_SENDS }
+      return { success: true, sendCount: nextSendCount, canResend: true }
     }
 
     const { error: insertErr } = await supabase.from(OTP_TABLE).insert({
@@ -282,14 +236,15 @@ export async function persistOtpInDatabase(phone, otpHash, expiresAt) {
       success: false,
       error: "Database error while storing OTP. Please try again.",
       sendCount: 0,
-      canResend: false,
+      canResend: true,
     }
   }
 }
 
 /**
- * Checks a code against the stored hash, counting wrong attempts.
- * → { valid, reason?, isLocked?, needsResend?, attemptsRemaining? }
+ * Checks a code against the stored hash, counting wrong attempts. After
+ * MAX_ATTEMPTS_PER_OTP wrong tries the code is disabled and the user must resend.
+ * → { valid, reason?, needsResend?, attemptsRemaining? }
  */
 export async function verifyOtpInDatabase(phone, otp) {
   const clean = normalizePhone(phone)
@@ -310,25 +265,14 @@ export async function verifyOtpInDatabase(phone, otp) {
     }
     if (!record) return { valid: false, reason: "No active OTP found. Please request a new OTP." }
 
-    if (isLocked(record)) {
-      const lockMs = new Date(record.locked_until).getTime()
-      return { valid: false, isLocked: true, reason: LOCKED_MESSAGE(minutesUntil(lockMs)), attemptsRemaining: 0 }
-    }
-
     if (new Date(record.expires_at).getTime() < Date.now()) {
       return { valid: false, reason: "OTP has expired. Please request a new one." }
     }
 
-    const sendCount = typeof record.send_count === "number" ? record.send_count : 1
     const attempts = typeof record.attempts === "number" ? record.attempts : 0
-    const lockUntilIso = () => new Date(Date.now() + LOCKOUT_DURATION_MS).toISOString()
 
     // This code is already out of attempts.
     if (attempts >= MAX_ATTEMPTS_PER_OTP) {
-      if (sendCount >= MAX_OTP_SENDS) {
-        await supabase.from(OTP_TABLE).update({ locked_until: lockUntilIso() }).eq("id", record.id)
-        return { valid: false, isLocked: true, reason: BOTH_CODES_EXHAUSTED_MESSAGE, attemptsRemaining: 0 }
-      }
       return {
         valid: false,
         needsResend: true,
@@ -350,20 +294,7 @@ export async function verifyOtpInDatabase(phone, otp) {
         }
       }
 
-      if (sendCount >= MAX_OTP_SENDS) {
-        // Both codes exhausted: lock the number for 1 hour.
-        try {
-          await supabase
-            .from(OTP_TABLE)
-            .update({ attempts: newAttempts, locked_until: lockUntilIso() })
-            .eq("id", record.id)
-        } catch {
-          await supabase.from(OTP_TABLE).update({ attempts: newAttempts }).eq("id", record.id)
-        }
-        return { valid: false, isLocked: true, reason: BOTH_CODES_EXHAUSTED_MESSAGE, attemptsRemaining: 0 }
-      }
-
-      // First code exhausted: require a resend.
+      // Code exhausted: require a resend.
       await supabase.from(OTP_TABLE).update({ attempts: newAttempts }).eq("id", record.id)
       return {
         valid: false,

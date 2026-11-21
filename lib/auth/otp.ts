@@ -5,9 +5,7 @@ import { createAdminClient } from "../supabase/admin.ts"
 const OTP_EXPIRY_MINUTES = 10
 const OTP_COOLDOWN_SECONDS = 30
 export const MAX_OTP_ATTEMPTS = 3
-export const MAX_OTP_SENDS = 2           // Maximum 2 OTP requests per 1-hour window
-export const MAX_ATTEMPTS_PER_OTP = 3     // Maximum 3 wrong attempts per OTP code
-export const LOCKOUT_DURATION_MS = 60 * 60 * 1000 // 1 hour lockout in milliseconds
+export const MAX_ATTEMPTS_PER_OTP = 3     // Maximum 3 wrong attempts per OTP code (then resend; no send limit)
 export const TEST_USER_OTP = "123456"
 
 export async function isTestUser(phone: string, existingSupabase?: unknown): Promise<boolean> {
@@ -190,9 +188,7 @@ export interface VerifyOtpResult {
 }
 
 
-/**
- * Checks if a phone number is locked or has reached maximum sends directly from database.
- */
+/** Numbers are never locked and sends are unlimited; returns the informational send count. */
 export async function checkPhoneLockoutStatus(phone: string): Promise<{
   isLocked: boolean
   minutesLeft?: number
@@ -205,33 +201,14 @@ export async function checkPhoneLockoutStatus(phone: string): Promise<{
     const supabase = createAdminClient()
     const { data: record, error } = await supabase
       .from("whatsapp_otps")
-      .select("send_count, locked_until, last_sent_at")
+      .select("send_count")
       .eq("phone", clean)
       .order("created_at", { ascending: false })
       .limit(1)
       .maybeSingle()
 
-    if (error || !record) {
-      return { isLocked: false, sendCount: 0, canResend: true }
-    }
-
-    if (record.locked_until && new Date(record.locked_until).getTime() > Date.now()) {
-      const lockMs = new Date(record.locked_until).getTime()
-      const minutesLeft = Math.max(1, Math.ceil((lockMs - Date.now()) / (60 * 1000)))
-      return { isLocked: true, minutesLeft, sendCount: record.send_count || 2, canResend: false }
-    }
-
-    const lastSentMs = new Date(record.last_sent_at || Date.now()).getTime()
-    if (Date.now() - lastSentMs > LOCKOUT_DURATION_MS) {
-      return { isLocked: false, sendCount: 0, canResend: true }
-    }
-
-    const sendCount = typeof record.send_count === "number" ? record.send_count : 1
-    return {
-      isLocked: false,
-      sendCount,
-      canResend: sendCount < MAX_OTP_SENDS,
-    }
+    const sendCount = !error && typeof record?.send_count === "number" ? record.send_count : 0
+    return { isLocked: false, sendCount, canResend: true }
   } catch {
     return { isLocked: false, sendCount: 0, canResend: true }
   }
@@ -250,9 +227,8 @@ export async function clearPhoneLockout(phone: string): Promise<void> {
  * 100% Database-driven. Zero in-memory state.
  * Enforces:
  * 1. Database is the SOLE source of truth (clearing or deleting DB row immediately resets status).
- * 2. 1-hour lockout if locked_until > now().
- * 3. Max 2 OTP sends per 1-hour window (1 initial send + 1 resend).
- * 4. Single row per phone number (updates existing record, clears duplicates if any).
+ * 2. No send limit and no lockout: every send replaces the code and resets its attempts.
+ * 3. Single row per phone number (updates existing record, clears duplicates if any).
  */
 export async function persistOtpInDatabase(
   phone: string,
@@ -267,7 +243,7 @@ export async function persistOtpInDatabase(
     // Query Supabase directly (DB is the sole source of truth)
     const { data: existingRecords, error: queryErr } = await supabase
       .from("whatsapp_otps")
-      .select("id, send_count, locked_until, last_sent_at, attempts")
+      .select("id, send_count")
       .eq("phone", clean)
       .order("created_at", { ascending: false })
 
@@ -277,41 +253,10 @@ export async function persistOtpInDatabase(
 
     if (existingRecords && existingRecords.length > 0) {
       const primaryRecord = existingRecords[0]
+      // Informational only (no limit is enforced on it).
+      const finalSendCount = (typeof primaryRecord.send_count === "number" ? primaryRecord.send_count : 0) + 1
 
-      // 1. Check DB-level lockout
-      if (primaryRecord.locked_until && new Date(primaryRecord.locked_until).getTime() > Date.now()) {
-        const lockMs = new Date(primaryRecord.locked_until).getTime()
-        const minutesLeft = Math.max(1, Math.ceil((lockMs - Date.now()) / (60 * 1000)))
-        return {
-          success: false,
-          isLocked: true,
-          lockedUntil: new Date(lockMs),
-          sendCount: primaryRecord.send_count || 2,
-          canResend: false,
-          error: `This mobile number is locked for 1 hour due to multiple failed attempts. Please contact admin or try after ${minutesLeft} minute(s).`,
-        }
-      }
-
-      // 2. Check 1-hour window for send_count
-      const lastSentMs = new Date(primaryRecord.last_sent_at || Date.now()).getTime()
-      let dbSendCount = typeof primaryRecord.send_count === "number" ? primaryRecord.send_count : 0
-      if (Date.now() - lastSentMs > LOCKOUT_DURATION_MS) {
-        dbSendCount = 0 // 1 hour has passed, reset counter
-      }
-
-      if (dbSendCount >= MAX_OTP_SENDS) {
-        return {
-          success: false,
-          isLocked: false,
-          sendCount: dbSendCount,
-          canResend: false,
-          error: "Maximum OTP requests reached (2/2). Please contact admin or try again after 1 hour.",
-        }
-      }
-
-      const finalSendCount = dbSendCount + 1
-
-      // 3. Update existing record
+      // Update existing record (clears any lock left over from the old limit)
       const fullUpdate = {
         otp_hash: otpHash,
         expires_at: expiresAt.toISOString(),
@@ -349,7 +294,7 @@ export async function persistOtpInDatabase(
       return {
         success: true,
         sendCount: finalSendCount,
-        canResend: finalSendCount < MAX_OTP_SENDS,
+        canResend: true,
       }
     } else {
       // First time insert for this phone
@@ -392,7 +337,7 @@ export async function persistOtpInDatabase(
       success: false,
       error: "Database error while storing OTP. Please try again.",
       sendCount: 0,
-      canResend: false,
+      canResend: true,
     }
   }
 }
@@ -400,11 +345,8 @@ export async function persistOtpInDatabase(
 /**
  * Verifies OTP strictly against Supabase whatsapp_otps table.
  * 100% Database-driven. Zero in-memory state.
- * Enforces:
- * 1. 1-hour lockout check from DB locked_until.
- * 2. Max 3 attempts per OTP code.
- * 3. If OTP #1 fails 3 times -> disables OTP and requires Resend.
- * 4. If OTP #2 fails 3 times -> locks phone number for 1 hour in DB.
+ * Enforces max 3 attempts per OTP code; after that the code is disabled and the
+ * user must resend. Numbers are never locked.
  */
 export async function verifyOtpInDatabase(
   phone: string,
@@ -431,50 +373,20 @@ export async function verifyOtpInDatabase(
       return { valid: false, reason: "No active OTP found. Please request a new OTP." }
     }
 
-    // 1. Check DB-level lockout
-    if (record.locked_until && new Date(record.locked_until).getTime() > Date.now()) {
-      const lockMs = new Date(record.locked_until).getTime()
-      const minutesLeft = Math.max(1, Math.ceil((lockMs - Date.now()) / (60 * 1000)))
-      return {
-        valid: false,
-        isLocked: true,
-        reason: `This mobile number is locked for 1 hour due to multiple failed attempts. Please contact admin or try after ${minutesLeft} minute(s).`,
-        attemptsRemaining: 0,
-      }
-    }
-
-    // 2. Check expiry
+    // 1. Check expiry
     if (new Date(record.expires_at).getTime() < Date.now()) {
       return { valid: false, reason: "OTP has expired. Please request a new one." }
     }
 
-    const currentSendCount = typeof record.send_count === "number" ? record.send_count : 1
     const currentAttempts = typeof record.attempts === "number" ? record.attempts : 0
 
-    // 3. Check if attempts already reached limit on this OTP
+    // 2. This code is already out of attempts -> prompt to resend
     if (currentAttempts >= MAX_ATTEMPTS_PER_OTP) {
-      if (currentSendCount >= MAX_OTP_SENDS) {
-        // Already exhausted 2nd OTP -> 1 hour lockout in DB
-        const lockUntil = new Date(Date.now() + LOCKOUT_DURATION_MS)
-        await supabase
-          .from("whatsapp_otps")
-          .update({ locked_until: lockUntil.toISOString() })
-          .eq("id", record.id)
-
-        return {
-          valid: false,
-          isLocked: true,
-          reason: "Too many failed attempts (3/3 on both OTPs). This mobile number is locked for 1 hour. Please contact admin or try after 1 hour.",
-          attemptsRemaining: 0,
-        }
-      } else {
-        // 1st OTP exhausted -> Prompt to resend
-        return {
-          valid: false,
-          needsResend: true,
-          reason: "3 incorrect attempts. This OTP is disabled. Please click 'Resend OTP' to request a new code.",
-          attemptsRemaining: 0,
-        }
+      return {
+        valid: false,
+        needsResend: true,
+        reason: "3 incorrect attempts. This OTP is disabled. Please click 'Resend OTP' to request a new code.",
+        attemptsRemaining: 0,
       }
     }
 
@@ -485,44 +397,17 @@ export async function verifyOtpInDatabase(
       const newAttempts = currentAttempts + 1
 
       if (newAttempts >= MAX_ATTEMPTS_PER_OTP) {
-        if (currentSendCount >= MAX_OTP_SENDS) {
-          // BOTH OTPs exhausted all 3 attempts! LOCK NUMBER FOR 1 HOUR IN DB!
-          const lockUntil = new Date(Date.now() + LOCKOUT_DURATION_MS)
+        // This code exhausted all 3 attempts -> disable it and prompt Resend
+        await supabase
+          .from("whatsapp_otps")
+          .update({ attempts: newAttempts })
+          .eq("id", record.id)
 
-          try {
-            await supabase
-              .from("whatsapp_otps")
-              .update({
-                attempts: newAttempts,
-                locked_until: lockUntil.toISOString(),
-              })
-              .eq("id", record.id)
-          } catch {
-            await supabase
-              .from("whatsapp_otps")
-              .update({ attempts: newAttempts })
-              .eq("id", record.id)
-          }
-
-          return {
-            valid: false,
-            isLocked: true,
-            reason: "Too many failed attempts (3/3 on both OTPs). This mobile number is locked for 1 hour. Please contact admin or try after 1 hour.",
-            attemptsRemaining: 0,
-          }
-        } else {
-          // 1st OTP exhausted all 3 attempts -> disable OTP and prompt Resend
-          await supabase
-            .from("whatsapp_otps")
-            .update({ attempts: newAttempts })
-            .eq("id", record.id)
-
-          return {
-            valid: false,
-            needsResend: true,
-            reason: "Incorrect OTP. You have exhausted all 3 attempts for this code. Please click 'Resend OTP' to request a new code.",
-            attemptsRemaining: 0,
-          }
+        return {
+          valid: false,
+          needsResend: true,
+          reason: "Incorrect OTP. You have exhausted all 3 attempts for this code. Please click 'Resend OTP' to request a new code.",
+          attemptsRemaining: 0,
         }
       } else {
         // 1 or 2 attempts failed
