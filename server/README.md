@@ -85,3 +85,20 @@ fails closed (`503` if `CRON_SECRET` is unset). Jobs, with the timezone set to A
 
 Every job is safe to run twice (a unique index blocks duplicate reminders, and the agenda
 checks for an earlier send). Turn on cron-job.org failure emails so a non-2xx response is noticed.
+
+## Webhooks
+
+The only incoming webhook is Razorpay's (`src/modules/webhooks/webhooks.routes.js`). In the
+Razorpay dashboard (Settings → Webhooks), the webhook URL is:
+
+```
+https://api.artistos.in/api/webhooks/razorpay
+```
+
+- Edit the existing webhook's URL rather than adding a second one: with two, every event is
+  processed by both backends.
+- Its secret must equal `RAZORPAY_WEBHOOK_SECRET` on Render, or every event gets a `401`
+  ("Invalid webhook signature").
+- The webhook is the source of truth for payment state. Check the delivery log shows `200`s
+  after changing it.
+- Rollback to the Next.js routes: set the URL back to `https://www.artistos.in/api/webhooks/razorpay`.
