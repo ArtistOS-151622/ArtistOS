@@ -92,6 +92,8 @@ function redirectToLogin(request: NextRequest) {
 // In-memory cache for maintenance mode to eliminate remote HTTPS query tax on every page request
 let maintenanceModeCache: { isMaintenance: boolean; expiresAt: number } | null = null
 const MAINTENANCE_CACHE_TTL_MS = 30 * 1000 // 30 seconds
+// Every page navigation waits on this check; a slow Supabase must not stall the app.
+const MAINTENANCE_CHECK_TIMEOUT_MS = 1500
 
 export function invalidateMaintenanceModeCache() {
   maintenanceModeCache = null
@@ -105,8 +107,15 @@ async function isMaintenanceModeActive(supabaseUrl: string, supabaseAnonKey: str
 
   try {
     const supabase = createClient(supabaseUrl, supabaseAnonKey, { auth: { persistSession: false } })
-    const { data } = await supabase.from('platform_settings').select('value').eq('key', 'maintenance_mode').maybeSingle()
-    const isMaintenance = data?.value === 'true'
+    const { data, error } = await supabase
+      .from('platform_settings')
+      .select('value')
+      .eq('key', 'maintenance_mode')
+      .abortSignal(AbortSignal.timeout(MAINTENANCE_CHECK_TIMEOUT_MS))
+      .maybeSingle()
+    // Timed out or failed: fail open (keep the last known value), and cache it so
+    // the next requests don't each wait out the timeout again.
+    const isMaintenance = error ? (maintenanceModeCache?.isMaintenance ?? false) : data?.value === 'true'
     maintenanceModeCache = { isMaintenance, expiresAt: now + MAINTENANCE_CACHE_TTL_MS }
     return isMaintenance
   } catch (e) {
@@ -252,13 +261,13 @@ export async function proxy(request: NextRequest) {
 export const config = {
   matcher: [
     /*
-     * Match all request paths except for the ones starting with:
-     * - api (API routes)
+     * Match all request paths (including /api, for the admin and read-only guards) except:
      * - _next/static (static files)
      * - _next/image (image optimization files)
-     * - favicon.ico, sitemap.xml, robots.txt (metadata files)
-     * - manifest.webmanifest, icon.png, apple-icon.png (PWA files)
+     * - favicon.ico, manifest.webmanifest, sw.js (PWA files)
+     * - image and font files (public/icons/*, app/icon.png, etc.): static assets
+     *   needn't wait on a cold or slow proxy
      */
-    "/((?!_next/static|_next/image|favicon.ico|manifest.webmanifest|icon.png|apple-icon.png).*)"
+    "/((?!_next/static|_next/image|favicon.ico|manifest.webmanifest|sw\\.js|.*\\.(?:png|jpe?g|gif|svg|webp|avif|ico|woff2?)$).*)"
   ],
 }
