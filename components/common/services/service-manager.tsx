@@ -1,9 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Filter, Loader2, Plus, ScissorsLineDashed, Search } from "lucide-react";
+import { Loader2, ScissorsLineDashed } from "lucide-react";
 import { AppModal } from "@/components/common/shared/app-modal";
-import { SkeletonCard } from "@/components/common/shared/skeleton-card";
+import { CatalogueEmpty, CatalogueSkeleton, CatalogueToolbar } from "./catalogue-toolbar";
 import { ConfirmDialog } from "@/components/common/shared/confirm-dialog";
 import { ServiceCard } from "@/components/common/services/service-card";
 import { ServiceForm } from "@/components/common/services/service-form";
@@ -11,22 +11,9 @@ import type {
   ArtistService,
   ServiceFormValues,
 } from "@/components/common/services/service-types";
-import { HeaderPortal } from "@/components/common/dashboard/dashboard-header-context";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { api, getErrorMessage } from "@/lib/api";
 import { invalidateServices } from "@/lib/hooks/use-lookups";
-import { cn } from "@/lib/utils";
 
 const emptyForm: ServiceFormValues = {
   service_name: "",
@@ -40,7 +27,7 @@ type ServicesResponse = {
   error?: string;
 };
 
-export function ServiceManager() {
+export function ServiceManager({ showToolbar }: { showToolbar: boolean }) {
   const pendingScrollId = useRef<number | null>(null);
   const [services, setServices] = useState<ArtistService[]>([]);
   const [values, setValues] = useState<ServiceFormValues>(emptyForm);
@@ -193,65 +180,16 @@ export function ServiceManager() {
 
   return (
     <div className="space-y-5">
-      {/* Header Portal */}
-      <HeaderPortal
-        search={
-          <div className="relative w-full md:w-64">
-            <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-[#858aa5]" />
-            <Input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search services..."
-              className="h-11 rounded-2xl border-slate-100/80 bg-white pl-10 shadow-md shadow-purple-950/5 w-full text-sm"
-            />
-          </div>
-        }
-        actions={
-          <div className="flex items-center gap-2">
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                className={cn(
-                  "inline-flex h-11 w-11 md:w-auto items-center justify-center gap-2 rounded-2xl border border-slate-100/80 bg-white px-0 md:px-3 text-xs font-semibold shadow-md shadow-purple-950/5 outline-none transition hover:bg-slate-50 shrink-0",
-                  sortBy !== "all" && "bg-purple-50 text-[#7c3aed] border-purple-200"
-                )}
-                aria-label="Sort / Filter"
-              >
-                <Filter className="size-4 text-[#7c3aed]" />
-                <span className="hidden md:inline capitalize">{sortBy === "all" ? "Sort / Filter" : sortBy.replace("_", " ")}</span>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-52 rounded-2xl p-1.5">
-                <DropdownMenuLabel className="text-xs font-semibold text-slate-500 px-2 py-1">
-                  Sort Services
-                </DropdownMenuLabel>
-                <DropdownMenuSeparator />
-                <DropdownMenuRadioGroup value={sortBy} onValueChange={setSortBy}>
-                  <DropdownMenuRadioItem value="all" className="rounded-xl cursor-pointer">
-                    All Services
-                  </DropdownMenuRadioItem>
-                  <DropdownMenuRadioItem value="price_asc" className="rounded-xl cursor-pointer">
-                    Price: Low to High
-                  </DropdownMenuRadioItem>
-                  <DropdownMenuRadioItem value="price_desc" className="rounded-xl cursor-pointer">
-                    Price: High to Low
-                  </DropdownMenuRadioItem>
-                  <DropdownMenuRadioItem value="name_asc" className="rounded-xl cursor-pointer">
-                    Name (A-Z)
-                  </DropdownMenuRadioItem>
-                </DropdownMenuRadioGroup>
-              </DropdownMenuContent>
-            </DropdownMenu>
-
-            <Button
-              aria-label="Add service"
-              className="h-11 w-11 md:w-auto rounded-2xl bg-[#7c3aed] text-white shadow-md shadow-purple-950/10 hover:bg-[#6d28d9] px-0 md:px-4 shrink-0 flex items-center justify-center"
-              onClick={startCreate}
-            >
-              <Plus className="size-5 md:size-4" />
-              <span className="hidden md:inline ml-1.5 font-semibold">Add service</span>
-            </Button>
-          </div>
-        }
-      />
+      {showToolbar && (
+        <CatalogueToolbar
+          item="service"
+          search={search}
+          setSearch={setSearch}
+          sortBy={sortBy}
+          setSortBy={setSortBy}
+          onAdd={startCreate}
+        />
+      )}
 
       {error ? (
         <p className="rounded-2xl border border-red-100 bg-red-50 px-4 py-3 text-sm font-medium text-red-600">
@@ -260,11 +198,7 @@ export function ServiceManager() {
       ) : null}
 
       {initialLoading ? (
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {Array.from({ length: 6 }).map((_, i) => (
-            <SkeletonCard key={i} />
-          ))}
-        </div>
+        <CatalogueSkeleton />
       ) : services.length ? (
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           {services.map((service) => (
@@ -278,20 +212,10 @@ export function ServiceManager() {
           ))}
         </div>
       ) : (
-        <Card className="rounded-[1.75rem] border-dashed border-slate-200 bg-white/80 shadow-md shadow-purple-950/5">
-          <CardContent className="flex flex-col items-center justify-center p-10 text-center">
-            <div className="flex size-12 items-center justify-center rounded-2xl bg-[#f3e8ff] text-[#7c3aed]">
-              <Plus className="size-5" />
-            </div>
-            <h3 className="mt-4 text-lg font-semibold">
-              No services added yet
-            </h3>
-            <p className="mt-2 max-w-md text-sm leading-6 text-muted-foreground">
-              Add services like side mehendi, bridal mehendi, nail extensions,
-              or party makeup with duration and price.
-            </p>
-          </CardContent>
-        </Card>
+        <CatalogueEmpty title="No services added yet">
+          Add services like side mehendi, bridal mehendi, nail extensions,
+          or party makeup with duration and price.
+        </CatalogueEmpty>
       )}
 
       <ConfirmDialog

@@ -7,7 +7,7 @@ services:
     # Starter or above: the free plan sleeps after ~15 min idle (bad for webhooks/cron).
     plan: starter
     region: singapore
-    buildCommand: corepack enable && pnpm install --frozen-lockfile --prod
+    buildCommand: corepack pnpm install --frozen-lockfile --prod
     startCommand: node src/server.js
     healthCheckPath: /health
     autoDeploy: false

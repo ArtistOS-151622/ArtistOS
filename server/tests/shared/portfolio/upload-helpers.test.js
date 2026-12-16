@@ -13,7 +13,7 @@ const { STORAGE_FREE_TIER_BYTES } = await import("#src/shared/portfolio/config.j
  * Writes are recorded in `writes`.
  */
 
-function createMock(reads) {
+function createMock(reads, insertErrors = []) {
   const writes = []
 
   function builder(table, op, values) {
@@ -22,6 +22,7 @@ function createMock(reads) {
       if (op !== "select") {
         writes.push({ table, op, values: values ?? {} })
         if (op === "insert") {
+          if (insertErrors.length) return { data: null, error: insertErrors.shift() }
           const inserted = { id: 500, ...values }
           return { data: inserted, error: null }
         }
@@ -176,4 +177,49 @@ test("findOrCreateBookingFolder: throws when the booking is not the artist's", a
   })
   await assert.rejects(findOrCreateBookingFolder(supabase, 1, 42), /Booking not found/)
   assert.equal(writes.length, 0)
+})
+
+const bookingReads = {
+  bookings: (filters) =>
+    "lte:id" in filters ? { count: 5 } : { data: { id: 42, customer: { customer_name: "Priya" } } },
+  portfolio_folders: { data: null, error: null },
+}
+const nameConflict = {
+  code: "23505",
+  message: 'duplicate key value violates unique constraint "portfolio_folders_user_name_unique"',
+}
+
+test("a reused display number gets a distinct folder linked to the new booking", async () => {
+  const { supabase, writes } = createMock(bookingReads, [nameConflict])
+  const folder = await findOrCreateBookingFolder(supabase, 1, 42)
+  assert.deepEqual(writes.map(w => w.values.name), ["Booking - Priya (#5)", "Booking - Priya (#5) [42]"])
+  assert.equal(folder.booking_id, 42)
+  assert.equal(folder.user_id, 1)
+})
+
+test("a second name collision still creates a separate folder", async () => {
+  const { supabase, writes } = createMock(bookingReads, [nameConflict, nameConflict])
+  const folder = await findOrCreateBookingFolder(supabase, 1, 42)
+  assert.equal(new Set(writes.map(w => w.values.name)).size, 3)
+  assert.equal(folder.booking_id, 42)
+})
+
+test("concurrent uploads reuse the folder of this artist and booking only", async () => {
+  let lookups = 0
+  const { supabase, writes } = createMock({
+    ...bookingReads,
+    portfolio_folders: (filters) => {
+      assert.equal(filters["eq:user_id"], 1)
+      assert.equal(filters["eq:booking_id"], 42)
+      return { data: lookups++ ? { id: 77, booking_id: 42 } : null }
+    },
+  }, [nameConflict])
+  assert.equal((await findOrCreateBookingFolder(supabase, 1, 42)).id, 77)
+  assert.equal(writes.length, 1)
+})
+
+test("other database failures are not retried as name collisions", async () => {
+  const { supabase, writes } = createMock(bookingReads, [{ code: "23505", message: "other unique constraint" }])
+  await assert.rejects(findOrCreateBookingFolder(supabase, 1, 42), /other unique constraint/)
+  assert.equal(writes.length, 1)
 })

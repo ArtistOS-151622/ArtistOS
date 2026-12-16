@@ -274,7 +274,7 @@ export function BookingCard({ booking, onEdit, onDelete }: BookingCardProps) {
                   </span>
                   {service.price !== undefined && service.price !== null && (
                     <span className="ml-auto text-[11px] font-bold text-purple-700">
-                      ₹{Number(service.price).toLocaleString()}
+                      {booking.package_lines?.[service.id] ? `Package #${booking.package_lines[service.id].sale} · ×${service.quantity ?? 1}` : `₹${Number(service.price).toLocaleString()}`}
                     </span>
                   )}
                 </div>

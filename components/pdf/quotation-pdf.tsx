@@ -14,7 +14,7 @@ const colors = {
   white: "#ffffff",
 }
 
-const styles = StyleSheet.create({
+export const styles = StyleSheet.create({
   page: {
     fontFamily: "Helvetica",
     fontSize: 10,
@@ -229,6 +229,49 @@ export type QuotationData = {
   artistosLogoUrl?: string
 }
 
+export type InvoiceArtist = {
+  artist_name?: string
+  studio_name?: string
+  studio_logo_url?: string | null
+  phone?: string
+  address?: string
+}
+
+export function InvoiceHeader({ artist, title }: { artist: InvoiceArtist; title: string }) {
+  return (
+    <>
+      <View style={styles.topBanner}>
+        <View style={styles.logoBox}>
+          {artist.studio_logo_url ? (
+            <Image src={artist.studio_logo_url} style={styles.logoImage} />
+          ) : (
+            <Text style={styles.logoFallbackText}>
+              {artist.artist_name?.substring(0, 2).toUpperCase() || "AS"}
+            </Text>
+          )}
+        </View>
+
+        <View style={styles.studioInfo}>
+          <Text style={[styles.studioText, { fontFamily: "Helvetica-Bold", fontSize: 18, marginBottom: 6 }]}>
+            {artist.studio_name || artist.artist_name || "Artist Studio"}
+          </Text>
+          {artist.phone && <Text style={[styles.studioText, { fontSize: 13 }]}>{artist.phone}</Text>}
+          {artist.address && (
+            <Text style={[styles.studioText, { textAlign: "right", lineHeight: 1.4 }]}>
+              {artist.address}
+            </Text>
+          )}
+        </View>
+      </View>
+
+      {/* TITLE */}
+      <View style={styles.titleContainer}>
+        <Text style={styles.invoiceTitle}>{title}</Text>
+      </View>
+    </>
+  )
+}
+
 export const QuotationPDF = ({ booking, artist, calculations, artistosLogoUrl }: QuotationData) => {
   const { subTotal, discount, grandTotal, totalPaid } = calculations
 
@@ -259,35 +302,7 @@ export const QuotationPDF = ({ booking, artist, calculations, artistosLogoUrl }:
     <Document>
       <Page size="A4" style={styles.page}>
 
-        {/* TOP BANNER */}
-        <View style={styles.topBanner}>
-          <View style={styles.logoBox}>
-            {artist.studio_logo_url ? (
-              <Image src={artist.studio_logo_url} style={styles.logoImage} />
-            ) : (
-              <Text style={styles.logoFallbackText}>
-                {artist.artist_name?.substring(0, 2).toUpperCase() || "AS"}
-              </Text>
-            )}
-          </View>
-
-          <View style={styles.studioInfo}>
-            <Text style={[styles.studioText, { fontFamily: "Helvetica-Bold", fontSize: 18, marginBottom: 6 }]}>
-              {artist.studio_name || artist.artist_name || "Artist Studio"}
-            </Text>
-            {artist.phone && <Text style={[styles.studioText, { fontSize: 13 }]}>{artist.phone}</Text>}
-            {artist.address && (
-              <Text style={[styles.studioText, { textAlign: "right", lineHeight: 1.4 }]}>
-                {artist.address}
-              </Text>
-            )}
-          </View>
-        </View>
-
-        {/* TITLE */}
-        <View style={styles.titleContainer}>
-          <Text style={styles.invoiceTitle}>INVOICE</Text>
-        </View>
+        <InvoiceHeader artist={artist} title="INVOICE" />
 
         {/* INFO BLOCKS */}
         <View style={styles.infoBlocksContainer}>

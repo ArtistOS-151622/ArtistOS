@@ -1,3 +1,4 @@
+import { insertBookingFolder } from "./folder-conflicts.js"
 import { randomUUID } from "node:crypto"
 
 import { config } from "#src/config/env.js"
@@ -75,20 +76,7 @@ export async function findOrCreateBookingFolder(supabase, userId, bookingId) {
     return existing
   }
 
-  const { data, error } = await supabase
-    .from(FOLDERS_TABLE)
-    .insert({ user_id: userId, booking_id: bookingId, name, created_by: userId })
-    .select("*")
-    .single()
-
-  if (error) {
-    if (error.code === UNIQUE_VIOLATION) {
-      const retry = await findFolderByBooking(supabase, userId, bookingId)
-      if (retry) return retry
-    }
-    throw new Error(error.message)
-  }
-  return data
+  return insertBookingFolder(supabase, userId, bookingId, name, findFolderByBooking)
 }
 
 export async function findFolderByCourse(supabase, userId, courseId) {

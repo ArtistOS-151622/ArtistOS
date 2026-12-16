@@ -31,6 +31,7 @@ const errorOf = (overrides) => validateBookingInput({ ...valid, ...overrides }).
 test("normalises a valid booking body", () => {
   const { data } = validateBookingInput(valid)
   assert.deepEqual(data.bookingFields, {
+    package_lines: {},
     customer_id: 7,
     booking_address: "Rajkot",
     booking_date: "2026-12-15",
@@ -92,4 +93,12 @@ test("quotation filename and Content-Disposition", () => {
     contentDisposition("Stüdio-Quotation-A-123456.pdf"),
     "attachment; filename=\"Stdio-Quotation-A-123456.pdf\"; filename*=UTF-8''St%C3%BCdio-Quotation-A-123456.pdf"
   )
+})
+
+test("package coverage follows the chosen service and quantity only", () => {
+  const { data } = validateBookingInput({
+    ...valid,
+    services: [{ service_id: "3", quantity: 2, sale: 9 }, 4],
+  })
+  assert.deepEqual(data.bookingFields.package_lines, { 3: { sale: 9, qty: 2, noShow: false } })
 })

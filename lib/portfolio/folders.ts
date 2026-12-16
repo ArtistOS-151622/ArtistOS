@@ -1,3 +1,4 @@
+import { insertBookingFolder } from "@/server/src/shared/portfolio/folder-conflicts"
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { randomUUID } from "crypto"
 
@@ -93,26 +94,7 @@ export async function findOrCreateBookingFolder(
     return existing
   }
 
-  const { data, error } = await supabase
-    .from("portfolio_folders")
-    .insert({
-      user_id: userId,
-      booking_id: bookingId,
-      name,
-      created_by: userId,
-    })
-    .select("*")
-    .single()
-
-  if (error) {
-    if (error.code === "23505") {
-      const retry = await findFolderByBooking(supabase, userId, bookingId)
-      if (retry) return retry
-    }
-    throw new Error(error.message)
-  }
-
-  return data as PortfolioFolderRow
+  return insertBookingFolder(supabase, userId, bookingId, name, findFolderByBooking)
 }
 
 export async function findFolderByCourse(

@@ -1,5 +1,6 @@
 "use client";
 
+import { CustomerPackages } from "../services/packages"
 import { CustomerTypeBadge } from "@/components/common/customers/customer-type-badge"
 import {
   Edit3,
@@ -135,6 +136,7 @@ export function CustomerCard({
             </div>
           )}
         </div>
+        <CustomerPackages customer={customer}/>
       </CardContent>
     </Card>
   );

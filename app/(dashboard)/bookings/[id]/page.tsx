@@ -1,5 +1,7 @@
 "use client";
 
+import { PackagePayments } from "@/components/common/bookings/booking-packages";
+import type { Booking } from "@/components/common/bookings/booking-types";
 import type { CustomerType } from "@/components/common/customers/customer-types"
 import { CustomerTypeBadge } from "@/components/common/customers/customer-type-badge"
 import { useEffect, useMemo, useState } from "react";
@@ -86,6 +88,8 @@ type BookingService = {
   quantity: number;
 };
 type BookingDetail = {
+  package_lines?: Booking["package_lines"];
+  customer_id: number;
   id: number;
   user_booking_index?: number;
   status: "pending" | "confirmed" | "completed" | "cancelled";
@@ -569,8 +573,10 @@ export default function BookingDetailsPage() {
   const grandTotal = Math.max(0, subTotal - booking.discount);
 
   const totalPaid = payments.reduce((acc, p) => acc + Number(p.amount), 0);
-  const dueAmount = grandTotal - totalPaid;
-  const paidPercentage = grandTotal > 0 ? (totalPaid / grandTotal) * 100 : 0;
+  const hasPackage = Object.keys(booking.package_lines ?? {}).length > 0;
+  const packageCovered = hasPackage && additionalTotal === 0 && booking.services.every(s => booking.package_lines?.[s.id]);
+  const dueAmount = Math.max(0, grandTotal - totalPaid);
+  const paidPercentage = grandTotal > 0 ? (totalPaid / grandTotal) * 100 : packageCovered ? 100 : 0;
 
   const totalExpenses = expenses.reduce((acc, e) => acc + Number(e.amount), 0);
   const netProfit = grandTotal - totalExpenses;
@@ -758,7 +764,7 @@ export default function BookingDetailsPage() {
                         : "bg-slate-50 text-slate-600 border-slate-200"
                   }`}
                 >
-                  {paidPercentage >= 100
+                  {packageCovered ? "Package covered" : paidPercentage >= 100
                     ? "Fully Paid"
                     : paidPercentage > 0
                       ? `${Math.round(paidPercentage)}% Paid`
@@ -1361,6 +1367,7 @@ export default function BookingDetailsPage() {
                   <CardTitle className="text-lg">Payment History</CardTitle>
                 </div>
                 <Button
+                  disabled={dueAmount <= 0}
                   onClick={() => setPaymentOpen(true)}
                   size="sm"
                   className="rounded-xl h-9 px-2.5 sm:px-3 bg-[#7c3aed] hover:bg-[#6d28d9] text-white shadow-md shadow-purple-600/20 font-semibold"
@@ -1372,7 +1379,8 @@ export default function BookingDetailsPage() {
               </CardHeader>
               <CardContent className="p-3.5 sm:p-4">
                 <div className="space-y-3">
-                  {payments.length === 0 && (
+                  {hasPackage && <PackagePayments booking={booking} />}
+                  {payments.length === 0 && dueAmount > 0 && (
                     <div className="py-12 text-center text-slate-400 text-sm">
                       No payments recorded yet.
                     </div>
@@ -1532,7 +1540,7 @@ export default function BookingDetailsPage() {
                   </div> */}
 
                   {/* 3-Column Vertical Bar Comparison Graph */}
-                  <div className="pt-1 pb-1 space-y-3">
+                  {!packageCovered && <div className="pt-1 pb-1 space-y-3">
                     <div className="flex items-center justify-between text-xs font-bold text-slate-700">
                       <span>Financial Comparison</span>
                       <span className="text-[#7c3aed] font-extrabold">
@@ -1596,10 +1604,10 @@ export default function BookingDetailsPage() {
                         </div>
                       </div>
                     </div>
-                  </div>
+                  </div>}
 
                   {/* Send WhatsApp Reminder Action Button */}
-                  <a
+                  {dueAmount > 0 && <a
                     href={`https://wa.me/${booking.customer.phone.replace(/\D/g, "")}?text=${encodeURIComponent(
                       `Hi ${booking.customer.customer_name},\n\nThis is a friendly payment reminder regarding your booking for ${new Date(booking.booking_date).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}.\n\n*Payment Summary:*\n• Total Billed: ₹${grandTotal.toLocaleString()}\n• Total Received: ₹${totalPaid.toLocaleString()}\n• *Remaining Balance Due: ₹${dueAmount.toLocaleString()}*\n\nPlease let us know once paid. Thank you!`
                     )}`}
@@ -1608,7 +1616,7 @@ export default function BookingDetailsPage() {
                     className="w-full rounded-xl bg-[#25D366] hover:bg-[#20bd5a] text-white font-bold h-10 shadow-sm shadow-emerald-600/20 transition-all flex items-center justify-center gap-2 mt-2 text-sm"
                   >
                     <MessageCircle className="size-4" /> Send WhatsApp Reminder
-                  </a>
+                  </a>}
                 </CardContent>
               </Card>
             </div>
@@ -1921,7 +1929,7 @@ export default function BookingDetailsPage() {
                 </div>
               </div>
 
-              <div
+              {dueAmount > 0 && <div
                 onClick={() => setUpdateType("reminder")}
                 className={`p-4 rounded-2xl border-2 cursor-pointer transition-all flex flex-col items-start gap-3 ${updateType === "reminder" ? "border-[#7c3aed] bg-purple-50/50" : "border-slate-100 hover:border-purple-200"}`}
               >
@@ -1938,7 +1946,7 @@ export default function BookingDetailsPage() {
                     Remind client of pending ₹{dueAmount.toLocaleString()}.
                   </p>
                 </div>
-              </div>
+              </div>}
             </div>
           </div>
         ) : (

@@ -6,6 +6,7 @@ import { User, Calendar, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { api, getErrorMessage, isApiError } from "@/lib/api";
 import { invalidateCustomerList, invalidateStorageInfo } from "@/lib/hooks/use-lookups";
+import type { BookingServiceRows } from "@/components/common/services/package-coverage";
 import { submitBooking } from "@/components/common/bookings/submit-booking";
 import { invalidateCalendarBookings } from "@/lib/bookings/calendar-cache";
 
@@ -71,7 +72,7 @@ export function QuickAddModals({
     }
   }
 
-  async function saveBooking() {
+  async function saveBooking(services: BookingServiceRows) {
     if (bookingValues.storage_quota_exceeded) {
       toast.error("Cannot save booking: Storage quota exceeded. Please upgrade your storage quota or remove photos.");
       return;
@@ -93,10 +94,7 @@ export function QuickAddModals({
       start_time: bookingValues.start_time,
       end_time: bookingValues.end_time,
       status: bookingValues.status,
-      services: bookingValues.services.map((serviceId) => ({
-        service_id: Number(serviceId),
-        quantity: bookingValues.service_quantities[serviceId] ?? 1,
-      })),
+      services,
       additional_charges: bookingValues.additional_pricing_enabled
         ? bookingValues.additional_charges
         : [],

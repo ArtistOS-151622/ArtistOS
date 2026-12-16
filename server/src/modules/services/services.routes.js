@@ -11,3 +11,6 @@ servicesRouter.get("/", controller.list)
 servicesRouter.post("/", controller.create)
 servicesRouter.patch("/:id", controller.update)
 servicesRouter.delete("/:id", controller.remove)
+
+servicesRouter.get("/packages", controller.packages)
+servicesRouter.post("/packages", controller.packages)

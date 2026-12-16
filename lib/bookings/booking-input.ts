@@ -10,7 +10,7 @@ export type BookingInput = {
   start_time?: string
   end_time?: string
   status?: string
-  services?: (string | number | { service_id: string | number; quantity?: number })[]
+  services?: (string | number | { service_id: string | number; quantity?: number; sale?: number; noShow?: boolean })[]
   additional_charges?: { charge_name: string; quantity: number; rate: number }[]
   advance_payment?: number | string
   advance_payment_id?: number | string
@@ -25,7 +25,7 @@ export const BOOKING_FORM_ADVANCE_REMARK = "Advance payment added during booking
 
 /** Columns of the bookings row itself (no joins). */
 export const BOOKING_ROW_FIELDS =
-  "id, user_id, customer_id, booking_address, booking_date, start_time, end_time, status, additional_request, created_at, discount"
+  "id, user_id, customer_id, booking_address, booking_date, start_time, end_time, status, additional_request, created_at, discount, package_lines"
 export const PAYMENT_FIELDS = "id, payment_type, payment_method, amount, payment_date, remark"
 export const CHARGE_FIELDS = "id, charge_name, quantity, rate"
 
@@ -44,6 +44,7 @@ export type CustomerRow = { customer_name: string; phone: string; email: string 
 
 export type NormalizedBookingInput = {
   bookingFields: {
+    package_lines: Record<string, { sale: number; qty: number; noShow: boolean }>
     customer_id: number
     booking_address: string
     booking_date: string
@@ -102,6 +103,11 @@ export function validateBookingInput(
   return {
     data: {
       bookingFields: {
+        package_lines: Object.fromEntries(body.services.flatMap(s =>
+          typeof s === "object" && s && s.sale
+            ? [[String(Number(s.service_id)), { sale: Number(s.sale), qty: Number(s.quantity), noShow: s.noShow === true }]]
+            : []
+        )),
         customer_id: customerId,
         booking_address: body.booking_address.trim(),
         booking_date: body.booking_date,

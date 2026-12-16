@@ -13,6 +13,7 @@ import {
 } from "@/components/common/dashboard/dashboard-header-context"
 import { Button } from "@/components/ui/button"
 import { ReportCustomerTab } from "@/components/common/reports/report-customer-tab"
+import { PackageReport } from "@/components/common/services/packages"
 import { ReportServiceTab } from "@/components/common/reports/report-service-tab"
 import { ReportPaymentTab } from "@/components/common/reports/report-payment-tab"
 import {
@@ -24,7 +25,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { cn } from "@/lib/utils"
 
-type Tab = "customers" | "services" | "payments"
+type Tab = "packages" | "customers" | "services" | "payments"
 type DateRange = { start: string; end: string } | null
 
 const QUICK_RANGES = [
@@ -83,6 +84,7 @@ const QUICK_RANGES = [
 const TABS: { id: Tab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: "customers", label: "Customers", icon: Users },
   { id: "services", label: "Services", icon: Flower2 },
+  { id: "packages", label: "Packages", icon: Flower2 },
   { id: "payments", label: "Payments", icon: CreditCard },
 ]
 
@@ -107,7 +109,7 @@ export default function ReportsPage() {
         {/* Navigation & Global Filters Bar */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50/60 p-1.5 sm:p-2 rounded-2xl border border-slate-200/80 shadow-xs w-full min-w-0">
           {/* Segmented Tab Switcher */}
-          <div className="flex items-center gap-1 bg-white p-1 rounded-xl shadow-xs border border-slate-200/60 w-full sm:w-auto min-w-0">
+          <div className="flex overflow-x-auto items-center gap-1 bg-white p-1 rounded-xl shadow-xs border border-slate-200/60 w-full sm:w-auto min-w-0">
             {TABS.map((tab) => {
               const Icon = tab.icon
               const isActive = activeTab === tab.id
@@ -197,6 +199,7 @@ export default function ReportsPage() {
           {activeTab === "customers" && (
             <ReportCustomerTab dateRange={dateRange} />
           )}
+          {activeTab === "packages" && <PackageReport range={dateRange}/>}
           {activeTab === "services" && (
             <ReportServiceTab dateRange={dateRange} />
           )}

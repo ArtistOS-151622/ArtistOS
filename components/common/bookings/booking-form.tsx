@@ -1,4 +1,7 @@
 "use client";
+import { bookingCoverage, bookingServiceRows, type BookingServiceRows } from "@/components/common/services/package-coverage";
+import { BookingPackages } from "./booking-packages";
+import { Coverage, usePackages } from "@/components/common/services/package-data";
 
 import { CustomerTypeBadge } from "@/components/common/customers/customer-type-badge"
 import React, { useEffect, useMemo, useState, useRef } from "react";
@@ -79,7 +82,7 @@ type BookingFormProps = {
   loading?: boolean;
   submitText?: string;
   onChange: React.Dispatch<React.SetStateAction<BookingFormValues>>;
-  onSubmit: () => void;
+  onSubmit: (services: BookingServiceRows) => void;
   onCancel?: () => void;
   formId?: string;
   onQuotaExceededChange?: (exceeded: boolean) => void;
@@ -99,6 +102,10 @@ export function BookingForm({
   // Services, the recent-customers list and storage info come from shared SWR
   // caches: reopening the form reuses them instead of refetching every time
   // (it used to load services, then customers, one after the other, on every open).
+  const packages = usePackages(Number(values.customer_id) || 0);
+  const coverage = bookingCoverage(packages.data?.sales ?? [], values);
+  const missingSource = packages.error && !packages.data &&
+    values.services.some(id => values.packageSales?.[id] === undefined);
   const { services: allServices, addService } = useServices();
   const { customers: cachedCustomers, addCustomer } = useCustomerList();
   // Customers found by typing in the dropdown (beyond the cached first page).
@@ -453,6 +460,8 @@ export function BookingForm({
     }
     onChange({
       ...values,
+      selectedPackage: values.customer_id === String(customer.id) ? values.selectedPackage : undefined,
+      packageSales: values.customer_id === String(customer.id) ? values.packageSales : {},
       customer_id: String(customer.id),
       booking_address: customer.address,
     });
@@ -469,6 +478,10 @@ export function BookingForm({
     0,
   );
 
+  const covered = coverage.filter(line => line.sale && line.choices.some(option => option.id === line.sale && option.eligible));
+  const packageOnly = covered.length > 0 && covered.length === coverage.length &&
+    (!values.additional_pricing_enabled || additionalChargesTotal === 0);
+
   // Toggle selected service
   const handleToggleService = (serviceId: string) => {
     const isSelected = values.services.includes(serviceId);
@@ -478,7 +491,9 @@ export function BookingForm({
     const serviceQuantities = { ...values.service_quantities };
     if (isSelected) delete serviceQuantities[serviceId];
     else serviceQuantities[serviceId] = 1;
-    onChange({ ...values, services: newServices, service_quantities: serviceQuantities });
+    const packageSales = { ...values.packageSales };
+    delete packageSales[serviceId];
+    onChange({ ...values, services: newServices, packageSales, service_quantities: serviceQuantities });
   };
 
   // Quick-create customer
@@ -495,6 +510,8 @@ export function BookingForm({
       setSelectedCustomer(newCust);
       onChange({
         ...values,
+        selectedPackage: undefined,
+        packageSales: {},
         customer_id: String(newCust.id),
         booking_address: newCust.address,
       });
@@ -592,7 +609,28 @@ export function BookingForm({
             setErrors(newErrors);
             return;
           }
-          onSubmit();
+          if (packages.isLoading) {
+            toast.info("Checking customer packages. Please wait a moment.");
+            return;
+          }
+          if (missingSource) {
+            toast.error("Could not check packages. Retry or choose regular payment.");
+            return;
+          }
+          if (coverage.some(line => line.needsChoice)) {
+            toast.error("Choose a payment source for each service with multiple packages.");
+            return;
+          }
+          if (coverage.some(line => line.sale && !line.choices.find(option => option.id === line.sale)?.eligible) &&
+              (values.status !== "cancelled" || values.chargeNoShow)) {
+            toast.error("Check the package dates and remaining visits or change the payment source.");
+            return;
+          }
+          if (packageOnly && Number(values.advance_payment) > 0 && !values.advance_payment_id) {
+            toast.error("Clear the advance payment. These services are covered by the package.");
+            return;
+          }
+          onSubmit(bookingServiceRows(coverage));
         }}
       >
         {/* Customer select field with dropdown search & quick-add */}
@@ -721,6 +759,17 @@ export function BookingForm({
           </div>
         ) : null}
 
+        {packages.isLoading && <p className="text-sm text-slate-500">Checking customer packages…</p>}
+        {packages.data && (
+          <BookingPackages
+            sales={packages.data.sales}
+            values={values}
+            lines={coverage}
+            disabled={loading}
+            onChange={onChange}
+          />
+        )}
+
         {/* Booking Address field (editable, initialized with customer address) */}
         <FloatingTextarea
           label="Booking Address"
@@ -842,7 +891,8 @@ export function BookingForm({
             </span>
           </div>
           <div className="divide-y divide-slate-100">
-            {values.services.map((id) => {
+            {coverage.map((line) => {
+              const id = String(line.service_id);
               const service = allServices.find((item) => String(item.id) === id);
               if (!service) return null;
               return (
@@ -876,10 +926,49 @@ export function BookingForm({
                       className="h-10 w-20 rounded-xl text-center font-semibold shadow-sm"
                     />
                   </div>
+                  <Coverage
+                    line={line}
+                    released={values.status === "cancelled" && !values.chargeNoShow}
+                    change={sale => onChange({ ...values, packageSales: { ...values.packageSales, [id]: sale } })}
+                  />
                 </div>
               );
             })}
           </div>
+          {packages.error && (
+            <div className="space-y-2 p-3 text-sm text-red-700">
+              <p>Could not check customer packages.</p>
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" size="sm" variant="outline" onClick={() => void packages.mutate()}>
+                  Retry
+                </Button>
+                {missingSource && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-auto whitespace-normal"
+                    onClick={() => onChange({
+                      ...values,
+                      packageSales: Object.fromEntries(values.services.map(id => [id, values.packageSales?.[id] ?? 0])),
+                    })}
+                  >
+                    Use regular payment for unassigned services
+                  </Button>
+                )}
+              </div>
+            </div>
+          )}
+          {values.status === "cancelled" && coverage.some(line => line.sale) && (
+            <label className="flex gap-2 p-3 text-sm">
+              <input
+                type="checkbox"
+                checked={!!values.chargeNoShow}
+                onChange={e => onChange({ ...values, chargeNoShow: e.target.checked })}
+              />
+              No-show · consume package visits instead of releasing them
+            </label>
+          )}
         </div>
 
         <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 space-y-4">
@@ -1027,6 +1116,26 @@ export function BookingForm({
           ) : null}
         </div>
 
+        {covered.length > 0 && values.status !== "cancelled" && (
+          <div className="space-y-2 rounded-2xl border border-violet-100 bg-violet-50/60 p-4 text-sm">
+            <h3 className="font-semibold text-violet-900">Package payment</h3>
+            {covered.map(line => (
+              <div key={line.service_id} className="flex items-start justify-between gap-3">
+                <div className="min-w-0 break-words">
+                  {allServices.find(s => s.id === line.service_id)?.service_name} × {line.quantity}
+                  <p className="text-xs text-slate-500">
+                    {packages.data?.sales.find(s => s.id === line.sale)?.terms.name} #{line.sale}
+                  </p>
+                </div>
+                <span className="font-semibold text-emerald-700">₹0</span>
+              </div>
+            ))}
+            <p className="text-xs font-medium text-violet-800">
+              {packageOnly ? "Fully covered · ₹0 due for this booking" : "Only additional services and charges are payable."}
+            </p>
+          </div>
+        )}
+        {(!packageOnly || Number(values.advance_payment) > 0 || values.advance_payment_id) && (
         <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
           <div className="mb-4">
             <Label className="text-sm font-semibold text-slate-800">Advance payment</Label>
@@ -1086,6 +1195,8 @@ export function BookingForm({
             />
           </div>
         </div>
+
+        )}
 
         {/* Estimated Time Indicator */}
         {totalEstimatedMinutes > 0 && (

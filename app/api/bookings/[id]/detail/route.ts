@@ -15,6 +15,7 @@ const SELECT_FIELDS = `
   additional_request,
   created_at,
   discount,
+  package_lines,
   customer:customers(customer_name, customer_type, phone, email),
   booking_services:booking_services(
     quantity,

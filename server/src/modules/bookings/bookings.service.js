@@ -1,4 +1,4 @@
-import { createDbClient } from "#src/integrations/supabase.js"
+import { createAdminClient, createDbClient } from "#src/integrations/supabase.js"
 import {
   BOOKING_FORM_ADVANCE_REMARK,
   BOOKING_ROW_FIELDS,
@@ -26,6 +26,7 @@ const BOOKING_LIST_FIELDS = `
   additional_request,
   created_at,
   discount,
+  package_lines,
   booking_services:booking_services(
     quantity,
     unit_price,
@@ -50,6 +51,7 @@ const DETAIL_SELECT = `
   additional_request,
   created_at,
   discount,
+  package_lines,
   customer:customers(customer_name, customer_type, phone, email),
   booking_services:booking_services(
     quantity,
@@ -261,7 +263,8 @@ export async function createBooking(userId, body, { requestId, log }) {
 
   const serviceMap = new Map(servicesRes.data.map((s) => [s.id, s]))
 
-  const { data: booking, error: insertError } = await supabase
+  const bookingDb = Object.keys(input.bookingFields.package_lines).length ? createAdminClient() : supabase
+  const { data: booking, error: insertError } = await bookingDb
     .from("bookings")
     .insert({ user_id: userId, ...input.bookingFields })
     .select(BOOKING_ROW_FIELDS)
@@ -272,12 +275,14 @@ export async function createBooking(userId, body, { requestId, log }) {
     booking_id: booking.id,
     service_id,
     quantity,
-    unit_price: serviceMap.get(service_id)?.price ?? 0,
+    unit_price: input.bookingFields.package_lines[service_id] ? 0 : serviceMap.get(service_id)?.price ?? 0,
   }))
   const none = Promise.resolve({ data: [], error: null })
 
   const [servicesInsert, chargesInsert, paymentInsert] = await Promise.all([
-    supabase.from("booking_services").insert(serviceRows),
+    serviceRows.every(row => input.bookingFields.package_lines[row.service_id])
+      ? Promise.resolve({ error: null })
+      : supabase.from("booking_services").insert(serviceRows.filter(row => !input.bookingFields.package_lines[row.service_id])),
     input.additionalCharges.length > 0
       ? supabase
           .from("booking_additional_charges")
@@ -308,7 +313,7 @@ export async function createBooking(userId, body, { requestId, log }) {
         ? "additional_charges_insert"
         : "advance_payment_insert"
     // Child tables cascade on delete, so removing the booking cleans up partial inserts.
-    const cleanup = await supabase.from("bookings").delete().eq("id", booking.id)
+    const cleanup = await bookingDb.from("bookings").delete().eq("id", booking.id)
     if (cleanup.error) {
       log.error({ ...context, stage, bookingId: booking.id, cause: dbErrorDetails(cleanup.error) }, "booking create cleanup failed")
     }
@@ -358,7 +363,7 @@ export async function updateBooking(userId, id, body, { requestId, log }) {
     await Promise.all([
       checkIsReadOnly(supabase, userId),
       // Ownership + previous status (for "newly confirmed").
-      supabase.from("bookings").select("id, status").eq("id", id).eq("user_id", userId).maybeSingle(),
+      supabase.from("bookings").select("id, status, package_lines").eq("id", id).eq("user_id", userId).maybeSingle(),
       supabase
         .from("customers")
         .select("customer_name, customer_type, phone, email")
@@ -399,7 +404,7 @@ export async function updateBooking(userId, id, body, { requestId, log }) {
     booking_id: id,
     service_id,
     quantity,
-    unit_price: existingPriceMap.get(service_id) ?? serviceMap.get(service_id)?.price ?? 0,
+    unit_price: input.bookingFields.package_lines[service_id] ? 0 : (bookingRes.data?.package_lines?.[service_id] ? undefined : existingPriceMap.get(service_id)) ?? serviceMap.get(service_id)?.price ?? 0,
   }))
   const requested = new Set(input.serviceIds)
   const removedServiceIds = existingServices.map((es) => es.service_id).filter((sid) => !requested.has(sid))
@@ -477,15 +482,18 @@ export async function updateBooking(userId, id, body, { requestId, log }) {
   }
 
   // Upsert kept/new services and delete only removed ones (never leaves zero services).
-  const [updateRes, upsertRes, removeRes, chargesRes, advanceRes] = await Promise.all([
-    supabase
+  const packageEdit = Object.keys(input.bookingFields.package_lines).length || Object.keys(bookingRes.data.package_lines ?? {}).length
+  const updateRes = await (packageEdit ? createAdminClient() : supabase)
       .from("bookings")
       .update(input.bookingFields)
       .eq("id", id)
       .eq("user_id", userId)
       .select(BOOKING_ROW_FIELDS)
-      .single(),
-    supabase.from("booking_services").upsert(serviceRows, { onConflict: "booking_id,service_id" }),
+      .single()
+  if (updateRes.error) throw fail("booking_update", updateRes.error.message, 400, updateRes.error)
+  const regularRows = serviceRows.filter(row => !input.bookingFields.package_lines[row.service_id])
+  const [upsertRes, removeRes, chargesRes, advanceRes] = await Promise.all([
+    regularRows.length ? supabase.from("booking_services").upsert(regularRows, { onConflict: "booking_id,service_id" }) : Promise.resolve({error:null}),
     removedServiceIds.length > 0
       ? supabase.from("booking_services").delete().eq("booking_id", id).in("service_id", removedServiceIds)
       : Promise.resolve({ error: null }),
@@ -494,7 +502,6 @@ export async function updateBooking(userId, id, body, { requestId, log }) {
   ])
 
   for (const [stage, res] of [
-    ["booking_update", updateRes],
     ["booking_services_upsert", upsertRes],
     ["removed_services_delete", removeRes],
     ["additional_charges_sync", chargesRes],
@@ -525,7 +532,7 @@ export async function deleteBooking(userId, id) {
   const supabase = createDbClient()
   await assertWritable(supabase, userId, "Your subscription has expired. Please upgrade to delete bookings.")
 
-  const { error } = await supabase.from("bookings").delete().eq("id", id).eq("user_id", userId)
+  const { error } = await createAdminClient().from("bookings").delete().eq("id", id).eq("user_id", userId)
   if (error) throw badRequest(error.message)
   return { success: true }
 }

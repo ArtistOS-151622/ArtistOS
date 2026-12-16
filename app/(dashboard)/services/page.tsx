@@ -1,5 +1,5 @@
 import { PageHeader } from "@/components/common/dashboard/dashboard-header-context"
-import { ServiceManager } from "@/components/common/services/service-manager"
+import { ServiceTabs } from "@/components/common/services/packages"
 
 export default function ServicesPage() {
   return (
@@ -8,7 +8,7 @@ export default function ServicesPage() {
         title="Services"
         description="Create your service menu with duration and pricing for mehendi, nails, bridal, and beauty work."
       />
-      <ServiceManager />
+      <ServiceTabs />
     </>
   )
 }

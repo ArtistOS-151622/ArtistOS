@@ -15,6 +15,7 @@ import {
   type PaymentRow,
   type ServiceRow,
 } from "@/lib/bookings/booking-input"
+import { createAdminClient } from "@/lib/supabase/admin"
 import { createClient } from "@/lib/supabase/server"
 import { sendBookingNotificationWhatsApp } from "@/lib/whatsapp/booking-notifications"
 
@@ -120,7 +121,7 @@ export async function PATCH(
   const [isReadOnly, bookingRes, customerRes, servicesRes, existingServicesRes, existingChargesRes, paymentsRes] = await Promise.all([
     checkIsReadOnly(supabase, session.id),
     // Ownership check + previous status (for the WhatsApp "newly confirmed" message)
-    supabase.from("bookings").select("id, status").eq("id", id).eq("user_id", session.id).maybeSingle(),
+    supabase.from("bookings").select("id, status, package_lines").eq("id", id).eq("user_id", session.id).maybeSingle(),
     supabase
       .from("customers")
       .select("customer_name, customer_type, phone, email")
@@ -186,7 +187,7 @@ export async function PATCH(
     booking_id: id,
     service_id,
     quantity,
-    unit_price: existingPriceMap.get(service_id) ?? serviceMap.get(service_id)?.price ?? 0,
+    unit_price: input.bookingFields.package_lines[service_id] ? 0 : (bookingRes.data?.package_lines?.[service_id] ? undefined : existingPriceMap.get(service_id)) ?? serviceMap.get(service_id)?.price ?? 0,
   }))
   const requestedServiceIds = new Set(input.serviceIds)
   const removedServiceIds = existingServices.map((es) => es.service_id).filter((sid) => !requestedServiceIds.has(sid))
@@ -270,15 +271,18 @@ export async function PATCH(
   // different rows, so they can run together, and a failure never leaves the booking
   // with zero services (unlike the old delete-all-then-insert).
   stage = "booking_update"
-  const [updateRes, upsertRes, removeRes, chargesRes, advanceRes] = await Promise.all([
-    supabase
+  const packageEdit = Object.keys(input.bookingFields.package_lines).length || Object.keys(bookingRes.data.package_lines ?? {}).length
+  const updateRes = await (packageEdit ? createAdminClient() : supabase)
       .from("bookings")
       .update(input.bookingFields)
       .eq("id", id)
       .eq("user_id", session.id)
       .select(BOOKING_ROW_FIELDS)
-      .single(),
-    supabase.from("booking_services").upsert(serviceRows, { onConflict: "booking_id,service_id" }),
+      .single()
+  if (updateRes.error) return fail(updateRes.error.message, 400, updateRes.error)
+  const regularRows = serviceRows.filter(row => !input.bookingFields.package_lines[row.service_id])
+  const [upsertRes, removeRes, chargesRes, advanceRes] = await Promise.all([
+    regularRows.length ? supabase.from("booking_services").upsert(regularRows, { onConflict: "booking_id,service_id" }) : Promise.resolve({error:null}),
     removedServiceIds.length > 0
       ? supabase.from("booking_services").delete().eq("booking_id", id).in("service_id", removedServiceIds)
       : Promise.resolve({ error: null }),
@@ -286,10 +290,6 @@ export async function PATCH(
     syncAdvance(),
   ])
 
-  if (updateRes.error) {
-    stage = "booking_update"
-    return fail(updateRes.error.message, 400, updateRes.error)
-  }
   if (upsertRes.error) {
     stage = "booking_services_upsert"
     return fail(upsertRes.error.message, 400, upsertRes.error)
@@ -371,7 +371,7 @@ export async function DELETE(
     return NextResponse.json({ error: "Your subscription has expired. Please upgrade to delete bookings." }, { status: 403 })
   }
 
-  const { error } = await supabase
+  const { error } = await createAdminClient()
     .from("bookings")
     .delete()
     .eq("id", id)

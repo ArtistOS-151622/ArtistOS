@@ -1,6 +1,7 @@
 import type { CustomerType } from "@/components/common/customers/customer-types"
 
 export type Booking = {
+  package_lines?: Record<string, {sale:number; qty:number; noShow?:boolean}>
   id: number
   user_id: number
   customer_id: number
@@ -46,6 +47,10 @@ export type BookingFormValues = {
   start_time: string
   end_time: string
   services: string[]
+  selectedPackage?: number
+  packageSales?: Record<string,number>
+  packageBooking?: number
+  chargeNoShow?:boolean
   service_quantities: Record<string, number>
   additional_pricing_enabled: boolean
   additional_charges: BookingFormAdditionalCharge[]

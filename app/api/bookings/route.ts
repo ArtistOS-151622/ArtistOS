@@ -3,6 +3,7 @@ import { NextResponse, type NextRequest, after } from "next/server"
 import { checkIsReadOnly } from "@/lib/auth/subscription"
 
 import { getArtistSession } from "@/lib/auth/session"
+import { createAdminClient } from "@/lib/supabase/admin"
 import { createClient } from "@/lib/supabase/server"
 import { sendBookingNotificationWhatsApp } from "@/lib/whatsapp/booking-notifications"
 import {
@@ -31,6 +32,7 @@ const BOOKING_LIST_FIELDS = `
   additional_request,
   created_at,
   discount,
+  package_lines,
   booking_services:booking_services(
     quantity,
     unit_price,
@@ -248,7 +250,8 @@ export async function POST(request: NextRequest) {
 
   // ── 3. Insert the booking ────────────────────────────────────────────────
   stage = "booking_insert"
-  const { data: booking, error: insertError } = await supabase
+  const bookingDb = Object.keys(input.bookingFields.package_lines).length ? createAdminClient() : supabase
+  const { data: booking, error: insertError } = await bookingDb
     .from("bookings")
     .insert({ user_id: session.id, ...input.bookingFields })
     .select(BOOKING_ROW_FIELDS)
@@ -263,11 +266,13 @@ export async function POST(request: NextRequest) {
     booking_id: booking.id,
     service_id,
     quantity,
-    unit_price: serviceMap.get(service_id)?.price ?? 0,
+    unit_price: input.bookingFields.package_lines[service_id] ? 0 : serviceMap.get(service_id)?.price ?? 0,
   }))
 
   const [servicesInsert, chargesInsert, paymentInsert] = await Promise.all([
-    supabase.from("booking_services").insert(serviceRows),
+    serviceRows.every(row => input.bookingFields.package_lines[row.service_id])
+      ? Promise.resolve({ error: null })
+      : supabase.from("booking_services").insert(serviceRows.filter(row => !input.bookingFields.package_lines[row.service_id])),
     input.additionalCharges.length > 0
       ? supabase
           .from("booking_additional_charges")
@@ -299,7 +304,7 @@ export async function POST(request: NextRequest) {
         : "advance_payment_insert"
     // Child tables cascade on delete, so removing the booking cleans up any partial inserts.
     const failedBookingId = booking.id
-    const cleanup = await supabase.from("bookings").delete().eq("id", failedBookingId)
+    const cleanup = await bookingDb.from("bookings").delete().eq("id", failedBookingId)
     if (cleanup.error) {
       console.error("[BookingCreateCleanup]", {
         requestId,

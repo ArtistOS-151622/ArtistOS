@@ -1,3 +1,4 @@
+import { folderWriteMessage } from "@/server/src/shared/portfolio/folder-conflicts"
 import { type NextRequest } from "next/server"
 
 import { checkIsReadOnly } from "@/lib/auth/subscription"
@@ -51,7 +52,7 @@ export async function PUT(
     .select("*")
     .single()
 
-  if (error) return portfolioError(error.message, 400)
+  if (error) return portfolioError(folderWriteMessage(error), 400)
   return portfolioSuccess("Folder updated", { folder: data })
 }
 

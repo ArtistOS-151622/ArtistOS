@@ -1,3 +1,4 @@
+import { folderWriteMessage } from "#src/shared/portfolio/folder-conflicts.js"
 import { createDbClient } from "#src/integrations/supabase.js"
 import { deleteFromR2, listFilesInFolder } from "#src/shared/portfolio/files.js"
 import { buildShareUrl, getFolderWithFiles, listFolders, toggleShare } from "#src/shared/portfolio/folders.js"
@@ -82,7 +83,7 @@ export async function createFolder(userId, { name, description, booking_id }) {
     })
     .select("*")
     .single()
-  if (error) throw portfolioError(error.message, 400)
+  if (error) throw portfolioError(folderWriteMessage(error), 400)
   return { folder: data }
 }
 
@@ -112,7 +113,7 @@ export async function updateFolder(userId, id, { name, description }) {
     .eq("user_id", userId)
     .select("*")
     .single()
-  if (error) throw portfolioError(error.message, 400)
+  if (error) throw portfolioError(folderWriteMessage(error), 400)
   return { folder: data }
 }
 

@@ -9,7 +9,7 @@ export const BOOKING_FORM_ADVANCE_REMARK = "Advance payment added during booking
 
 /** Columns of the bookings row itself (no joins). */
 export const BOOKING_ROW_FIELDS =
-  "id, user_id, customer_id, booking_address, booking_date, start_time, end_time, status, additional_request, created_at, discount"
+  "id, user_id, customer_id, booking_address, booking_date, start_time, end_time, status, additional_request, created_at, discount, package_lines"
 export const PAYMENT_FIELDS = "id, payment_type, payment_method, amount, payment_date, remark"
 export const CHARGE_FIELDS = "id, charge_name, quantity, rate"
 
@@ -76,6 +76,11 @@ export function validateBookingInput(body) {
   return {
     data: {
       bookingFields: {
+        package_lines: Object.fromEntries(body.services.flatMap(s =>
+          typeof s === "object" && s && s.sale
+            ? [[String(Number(s.service_id)), { sale: Number(s.sale), qty: Number(s.quantity), noShow: s.noShow === true }]]
+            : []
+        )),
         customer_id: customerId,
         booking_address: trimmed(body.booking_address),
         booking_date: body.booking_date,

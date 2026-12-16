@@ -5,6 +5,7 @@ import { useSearchParams, useRouter } from "next/navigation";
 import dynamic from "next/dynamic";
 import { mutate } from "swr";
 import { api, getErrorMessage } from "@/lib/api";
+import type { BookingServiceRows } from "@/components/common/services/package-coverage";
 import { submitBooking } from "@/components/common/bookings/submit-booking";
 import { invalidateStorageInfo } from "@/lib/hooks/use-lookups";
 import { invalidateCalendarBookings } from "@/lib/bookings/calendar-cache";
@@ -174,7 +175,7 @@ export function BookingManager() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [search, statusFilter, date]);
 
-  async function saveBooking() {
+  async function saveBooking(services: BookingServiceRows) {
     if (values.storage_quota_exceeded) {
       toast.error("Cannot save booking: Storage quota exceeded. Please upgrade your storage quota or remove photos.");
       return;
@@ -196,10 +197,7 @@ export function BookingManager() {
       start_time: values.start_time,
       end_time: values.end_time,
       status: values.status,
-      services: values.services.map((serviceId) => ({
-        service_id: Number(serviceId),
-        quantity: values.service_quantities[serviceId] ?? 1,
-      })),
+      services,
       additional_charges: values.additional_pricing_enabled ? values.additional_charges : [],
       advance_payment: Number(values.advance_payment) || 0,
       advance_payment_id: values.advance_payment_id,
@@ -304,6 +302,7 @@ export function BookingManager() {
 
     try {
       await api.delete(`/api/bookings/${deleting.id}`);
+      void mutate(key => typeof key === "string" && key.startsWith("/api/services/packages"));
       toast.success("Booking deleted successfully");
       const targetId = deleting.id;
       // Optimistically remove deleted booking from state immediately without multi-page waterfall!
@@ -329,6 +328,11 @@ export function BookingManager() {
       start_time: booking.start_time.substring(0, 5), // Keep only HH:MM
       end_time: booking.end_time.substring(0, 5), // Keep only HH:MM
       services: booking.services?.map((s) => String(s.id)) ?? [],
+      packageBooking: booking.id,
+      packageSales: Object.fromEntries(
+        (booking.services ?? []).map(({ id }) => [id, booking.package_lines?.[id]?.sale ?? 0]),
+      ),
+      chargeNoShow: Object.values(booking.package_lines ?? {}).some(line=>line.noShow),
       service_quantities: Object.fromEntries(
         booking.services?.map((service) => [String(service.id), service.quantity ?? 1]) ?? [],
       ),
