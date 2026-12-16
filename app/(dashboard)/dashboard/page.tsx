@@ -1,5 +1,7 @@
 "use client";
 
+import type { CustomerType } from "@/components/common/customers/customer-types"
+import { CustomerTypeBadge } from "@/components/common/customers/customer-type-badge"
 import { TodayCelebrations, type Celebration } from "@/components/common/dashboard/today-celebrations";
 import useSWR from "swr";
 import Link from "next/link";
@@ -75,6 +77,7 @@ type DashboardData = {
   }[];
   totalRevenueSum: number;
   upcomingClients: {
+    customer_type: CustomerType;
     id: number;
     name: string;
     service: string;
@@ -652,6 +655,7 @@ export default function DashboardPage() {
                         >
                           {client.name}
                         </p>
+                        <CustomerTypeBadge type={client.customer_type} />
                         <Badge
                           variant="secondary"
                           className="mt-2 bg-slate-100/80 text-slate-600 font-medium hover:bg-slate-200/80 transition-colors border border-slate-200/50 truncate max-w-full block"

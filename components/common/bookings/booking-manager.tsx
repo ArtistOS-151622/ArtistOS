@@ -351,6 +351,7 @@ export function BookingManager() {
       initial_customer: booking.customer
         ? {
             id: booking.customer_id,
+            customer_type: booking.customer.customer_type,
             customer_name: booking.customer.customer_name,
             phone: booking.customer.phone,
             email: booking.customer.email,

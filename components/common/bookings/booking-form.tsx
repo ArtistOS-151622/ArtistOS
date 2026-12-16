@@ -1,5 +1,6 @@
 "use client";
 
+import { CustomerTypeBadge } from "@/components/common/customers/customer-type-badge"
 import React, { useEffect, useMemo, useState, useRef } from "react";
 import {
   MapPin,
@@ -655,9 +656,10 @@ export function BookingForm({
                           <span className="font-semibold text-slate-900 mr-2">
                             {customer.phone}
                           </span>
-                          <span className="text-slate-500">
+                          <span className="mr-2 flex-1 truncate text-slate-500">
                             - {customer.customer_name}
                           </span>
+                          <CustomerTypeBadge type={customer.customer_type} />
                         </button>
                       ))}
                     </div>
@@ -698,6 +700,7 @@ export function BookingForm({
               <p className="font-medium text-slate-800 mt-0.5">
                 {selectedCustomer.customer_name}
               </p>
+              <CustomerTypeBadge type={selectedCustomer.customer_type} />
             </div>
             <div>
               <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider">

@@ -1,5 +1,6 @@
 "use client"
 
+import { CustomerTypeBadge } from "@/components/common/customers/customer-type-badge"
 import { useState } from "react"
 import { ChevronDown, ChevronRight, Edit, FileText, MapPin, MessageCircle, PhoneCall, Trash } from "lucide-react"
 import { useRouter } from "next/navigation"
@@ -185,9 +186,12 @@ export function BookingCard({ booking, onEdit, onDelete }: BookingCardProps) {
 
           {/* Inside: Customer Name (Left) + 3 Action Icons Only (Right) */}
           <div className="flex items-center justify-between gap-3">
-            <h3 className="truncate text-base font-bold text-slate-900 sm:text-lg">
-              {customer?.customer_name ?? "Unknown Customer"}
-            </h3>
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+              <h3 className="truncate text-base font-bold text-slate-900 sm:text-lg">
+                {customer?.customer_name ?? "Unknown Customer"}
+              </h3>
+              {customer && <CustomerTypeBadge type={customer.customer_type} />}
+            </div>
 
             {/* Segmented Pill Action Dock (Maps, Call, WhatsApp) */}
             <div className="flex shrink-0 items-center gap-1 rounded-md border border-slate-200/90 bg-white p-1 shadow-2xs">

@@ -40,8 +40,8 @@ const BOOKING_LIST_FIELDS = `
   booking_payments(id, payment_type, payment_method, amount, payment_date, remark)
 `
 // When searching, the customer join must be !inner so the customer filter also filters bookings.
-const SELECT_FIELDS = `${BOOKING_LIST_FIELDS}, customer:customers(customer_name, phone, email)`
-const SELECT_FIELDS_SEARCH = `${BOOKING_LIST_FIELDS}, customer:customers!inner(customer_name, phone, email)`
+const SELECT_FIELDS = `${BOOKING_LIST_FIELDS}, customer:customers(customer_name, customer_type, phone, email)`
+const SELECT_FIELDS_SEARCH = `${BOOKING_LIST_FIELDS}, customer:customers!inner(customer_name, customer_type, phone, email)`
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/
 /** Calendar asks for month ± 14 days (~62 days); this leaves headroom while blocking huge ranges. */
@@ -217,7 +217,7 @@ export async function POST(request: NextRequest) {
       .in("id", input.serviceIds),
     supabase
       .from("customers")
-      .select("customer_name, phone, email")
+      .select("customer_name, customer_type, phone, email")
       .eq("id", input.bookingFields.customer_id)
       .eq("user_id", session.id)
       .maybeSingle(),

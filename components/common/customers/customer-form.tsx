@@ -2,7 +2,15 @@
 
 import { useState } from "react";
 import { todayInIndia, validCustomerDate } from "@/server/src/shared/customer-dates";
-import { Mail, MapPin, User, Users } from "lucide-react";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { isCustomerType } from "@/server/src/shared/customer-type";
+import { ChevronDown, Mail, MapPin, User, Users } from "lucide-react";
 
 import type { CustomerFormValues } from "@/components/common/customers/customer-types";
 import { DatePicker } from "@/components/common/shared/date-picker";
@@ -81,12 +89,37 @@ export function CustomerForm({
         icon={<User className="size-4" />}
         value={values.customer_name}
         onChange={(e) => set("customer_name", e.target.value.slice(0, 50))}
-        containerClassName="md:col-span-2"
         disabled={loading}
         maxLength={50}
         error={errors.customer_name}
         required
       />
+
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          type="button"
+          disabled={loading}
+          className="flex h-[52px] w-full items-center gap-3 rounded-2xl border border-slate-200 bg-white px-4 text-left text-sm"
+        >
+          <Users className="size-4 text-slate-400" />
+          <span className="flex-1">
+            <span className="block text-xs text-slate-500">Customer type</span>
+            {values.customer_type === "regular" ? "Regular customer" : "Standard customer"}
+          </span>
+          <ChevronDown className="size-4 text-slate-400" />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start" className="w-(--anchor-width)">
+          <DropdownMenuRadioGroup
+            value={values.customer_type}
+            onValueChange={(value) => {
+              if (isCustomerType(value)) set("customer_type", value)
+            }}
+          >
+            <DropdownMenuRadioItem value="standard">Standard customer</DropdownMenuRadioItem>
+            <DropdownMenuRadioItem value="regular">Regular customer</DropdownMenuRadioItem>
+          </DropdownMenuRadioGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>
 
       <InternationalPhoneInput
         id="phone"

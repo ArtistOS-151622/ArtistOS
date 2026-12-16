@@ -1,5 +1,6 @@
 "use client"
 
+import { CustomerTypeBadge } from "@/components/common/customers/customer-type-badge"
 import { useMemo, useState } from "react"
 import useSWR from "swr"
 import { Calendar as BigCalendar, dateFnsLocalizer, Navigate } from "react-big-calendar"
@@ -251,6 +252,7 @@ function CalendarEventComponent({ event }: EventProps<CalendarEvent>) {
       <span className="truncate text-[11px] font-bold leading-none text-inherit">
         {event.client}
       </span>
+      {event.original.customer && <CustomerTypeBadge compact type={event.original.customer.customer_type} />}
       <span className="shrink-0 text-[10px] font-medium opacity-90 leading-none text-inherit">
         {format(event.start, "h:mm a")}
       </span>

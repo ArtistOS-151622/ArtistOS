@@ -100,7 +100,7 @@ export async function GET(request: NextRequest) {
           id,
           booking_date,
           start_time,
-          customer:customers(customer_name, phone, email),
+          customer:customers(customer_name, customer_type, phone, email),
           booking_services(service:services(service_name))
         `)
         .eq("user_id", session.id)
@@ -312,6 +312,7 @@ export async function GET(request: NextRequest) {
       const services = b.booking_services?.map((bs: any) => bs.service?.service_name).filter(Boolean) || []
       return {
         id: b.id,
+        customer_type: customer?.customer_type,
         name: customer?.customer_name || "Unknown Client",
         service: services.length > 0 ? services.join(", ") : "No services selected",
         time: formatBookingTime(b.booking_date, b.start_time),

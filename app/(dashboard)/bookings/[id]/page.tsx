@@ -1,5 +1,7 @@
 "use client";
 
+import type { CustomerType } from "@/components/common/customers/customer-types"
+import { CustomerTypeBadge } from "@/components/common/customers/customer-type-badge"
 import { useEffect, useMemo, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import {
@@ -92,7 +94,7 @@ type BookingDetail = {
   end_time: string;
   booking_address: string;
   additional_request: string | null;
-  customer: { customer_name: string; phone: string; email: string };
+  customer: { customer_type: CustomerType; customer_name: string; phone: string; email: string };
   services: BookingService[];
   discount: number;
   additional_charges: AdditionalCharge[];
@@ -656,6 +658,7 @@ export default function BookingDetailsPage() {
                   <h3 className="font-bold text-slate-900 text-sm leading-snug truncate">
                     {booking.customer.customer_name}
                   </h3>
+                  <CustomerTypeBadge type={booking.customer.customer_type} />
                 </div>
               </div>
 

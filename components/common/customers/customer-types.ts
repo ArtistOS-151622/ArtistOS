@@ -1,5 +1,8 @@
+export type CustomerType = "standard" | "regular"
+
 export type Customer = {
   id: number
+  customer_type: CustomerType
   customer_name: string
   phone: string
   alt_phone?: string | null
@@ -13,6 +16,7 @@ export type Customer = {
 }
 
 export type CustomerFormValues = {
+  customer_type: CustomerType
   customer_name: string
   phone: string
   alt_phone: string
@@ -24,6 +28,7 @@ export type CustomerFormValues = {
 }
 
 export const emptyCustomerForm: CustomerFormValues = {
+  customer_type: "standard",
   customer_name: "",
   phone: "",
   alt_phone: "",
@@ -36,6 +41,7 @@ export const emptyCustomerForm: CustomerFormValues = {
 
 export function customerPayload(values: CustomerFormValues) {
   return {
+    customer_type: values.customer_type,
     customer_name: values.customer_name.trim(),
     phone: values.phone.trim(),
     alt_phone: values.alt_phone.trim() || null,

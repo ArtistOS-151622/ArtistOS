@@ -30,7 +30,7 @@ const UPCOMING_FIELDS = `
   id,
   booking_date,
   start_time,
-  customer:customers(customer_name, phone, email),
+  customer:customers(customer_name, customer_type, phone, email),
   booking_services(service:services(service_name))
 `
 
@@ -223,6 +223,7 @@ export async function getDashboard(session) {
     const services = b.booking_services?.map((bs) => bs.service?.service_name).filter(Boolean) || []
     return {
       id: b.id,
+      customer_type: customer?.customer_type,
       name: customer?.customer_name || "Unknown Client",
       service: services.length > 0 ? services.join(", ") : "No services selected",
       time: formatBookingTime(b.booking_date, b.start_time),

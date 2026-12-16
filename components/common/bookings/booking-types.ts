@@ -1,3 +1,5 @@
+import type { CustomerType } from "@/components/common/customers/customer-types"
+
 export type Booking = {
   id: number
   user_id: number
@@ -11,6 +13,7 @@ export type Booking = {
   created_at: string
   updated_at: string
   customer?: {
+    customer_type: CustomerType
     customer_name: string
     phone: string
     email: string
@@ -57,6 +60,7 @@ export type BookingFormValues = {
   removed_reference_image_ids?: number[]
   initial_customer?: {
     id: number
+    customer_type: CustomerType
     customer_name: string
     phone: string
     email?: string | null

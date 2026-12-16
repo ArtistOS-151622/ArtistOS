@@ -123,7 +123,7 @@ export async function PATCH(
     supabase.from("bookings").select("id, status").eq("id", id).eq("user_id", session.id).maybeSingle(),
     supabase
       .from("customers")
-      .select("customer_name, phone, email")
+      .select("customer_name, customer_type, phone, email")
       .eq("id", input.bookingFields.customer_id)
       .eq("user_id", session.id)
       .maybeSingle(),

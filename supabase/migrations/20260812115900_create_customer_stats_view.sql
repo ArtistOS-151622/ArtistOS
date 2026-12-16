@@ -11,7 +11,8 @@ SELECT
   c.created_at,
   COUNT(b.id)::int as booking_count,
   c.birth_date,
-  c.anniversary_date
+  c.anniversary_date,
+  c.customer_type
 FROM customers c
 LEFT JOIN bookings b ON c.id = b.customer_id
 GROUP BY c.id;

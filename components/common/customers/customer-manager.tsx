@@ -5,6 +5,8 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Filter, Loader2, Plus, Search, User, MessageSquare } from "lucide-react";
 import { toast } from "sonner";
 import { api, getErrorMessage, isApiError } from "@/lib/api";
+import { mutate } from "swr";
+import { invalidateCalendarBookings } from "@/lib/bookings/calendar-cache";
 import { invalidateCustomerList } from "@/lib/hooks/use-lookups";
 
 import { SkeletonCard } from "@/components/common/shared/skeleton-card";
@@ -254,6 +256,10 @@ export function CustomerManager() {
         }
         // The booking form's cached customer dropdown is now out of date.
         invalidateCustomerList();
+        if (editing && editing.customer_type !== savedCustomer.customer_type) {
+          invalidateCalendarBookings();
+          void mutate("/api/dashboard");
+        }
         cancelEdit();
       }
     } catch (err) {
@@ -290,6 +296,7 @@ export function CustomerManager() {
     setEditing(customer);
     setFormOpen(true);
     setValues({
+      customer_type: customer.customer_type,
       customer_name: customer.customer_name,
       phone: customer.phone,
       alt_phone: customer.alt_phone ?? "",

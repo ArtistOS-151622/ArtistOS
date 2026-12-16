@@ -35,8 +35,8 @@ const BOOKING_LIST_FIELDS = `
   booking_payments(id, payment_type, payment_method, amount, payment_date, remark)
 `
 // When searching, the customer join is !inner so the customer filter also filters bookings.
-const LIST_SELECT = `${BOOKING_LIST_FIELDS}, customer:customers(customer_name, phone, email)`
-const LIST_SELECT_SEARCH = `${BOOKING_LIST_FIELDS}, customer:customers!inner(customer_name, phone, email)`
+const LIST_SELECT = `${BOOKING_LIST_FIELDS}, customer:customers(customer_name, customer_type, phone, email)`
+const LIST_SELECT_SEARCH = `${BOOKING_LIST_FIELDS}, customer:customers!inner(customer_name, customer_type, phone, email)`
 
 const DETAIL_SELECT = `
   id,
@@ -50,7 +50,7 @@ const DETAIL_SELECT = `
   additional_request,
   created_at,
   discount,
-  customer:customers(customer_name, phone, email),
+  customer:customers(customer_name, customer_type, phone, email),
   booking_services:booking_services(
     quantity,
     unit_price,
@@ -243,7 +243,7 @@ export async function createBooking(userId, body, { requestId, log }) {
     supabase.from("services").select("id, service_name, price").eq("user_id", userId).in("id", input.serviceIds),
     supabase
       .from("customers")
-      .select("customer_name, phone, email")
+      .select("customer_name, customer_type, phone, email")
       .eq("id", input.bookingFields.customer_id)
       .eq("user_id", userId)
       .maybeSingle(),
@@ -361,7 +361,7 @@ export async function updateBooking(userId, id, body, { requestId, log }) {
       supabase.from("bookings").select("id, status").eq("id", id).eq("user_id", userId).maybeSingle(),
       supabase
         .from("customers")
-        .select("customer_name, phone, email")
+        .select("customer_name, customer_type, phone, email")
         .eq("id", input.bookingFields.customer_id)
         .eq("user_id", userId)
         .maybeSingle(),

@@ -1,3 +1,4 @@
+import { isCustomerType } from "#src/shared/customer-type.js"
 import { customerDates } from "#src/shared/customer-dates.js"
 import { normalizeE164Phone } from "#src/shared/phone.js"
 
@@ -18,12 +19,17 @@ export function validateCustomer(input) {
   }
   if (!address) return { error: "Customer address is required." }
 
+  if (input.customer_type !== undefined && !isCustomerType(input.customer_type)) {
+    return { error: "Invalid customer type." }
+  }
+
   const dates = customerDates(input)
   if (dates.error) return { error: dates.error }
 
   return {
     data: {
       ...dates.data,
+      ...(input.customer_type !== undefined && { customer_type: input.customer_type }),
       customer_name,
       phone,
       email: trimmedOrUndefined(input.email) || null,

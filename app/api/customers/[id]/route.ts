@@ -1,3 +1,4 @@
+import { isCustomerType } from "@/server/src/shared/customer-type"
 import { customerDates } from "@/server/src/shared/customer-dates"
 import { NextResponse, type NextRequest } from "next/server"
 
@@ -8,6 +9,7 @@ import { createClient } from "@/lib/supabase/server"
 import { normalizeE164Phone } from "@/lib/phone/e164"
 
 type CustomerInput = {
+  customer_type?: string
   customer_name?: string
   phone?: string
   alt_phone?: string | null
@@ -36,12 +38,17 @@ function validateCustomer(input: CustomerInput) {
   if (input.alt_phone?.trim() && !alt_phone) return { error: "Enter a valid alternative phone number including the country code." }
   if (!address) return { error: "Customer address is required." }
 
+  if (input.customer_type !== undefined && !isCustomerType(input.customer_type)) {
+    return { error: "Invalid customer type." }
+  }
+
   const dates = customerDates(input)
   if (dates.error) return { error: dates.error }
 
   return {
     data: {
       ...dates.data,
+      ...(input.customer_type !== undefined && { customer_type: input.customer_type }),
       customer_name,
       phone,
       email,
@@ -53,7 +60,7 @@ function validateCustomer(input: CustomerInput) {
 }
 
 const SELECT_FIELDS =
-  "id, customer_name, phone, alt_phone, email, address, reference_by, birth_date, anniversary_date, created_at"
+  "id, customer_name, customer_type, phone, alt_phone, email, address, reference_by, birth_date, anniversary_date, created_at"
 
 export async function PATCH(
   request: NextRequest,

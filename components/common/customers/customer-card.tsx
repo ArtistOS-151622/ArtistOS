@@ -1,5 +1,6 @@
 "use client";
 
+import { CustomerTypeBadge } from "@/components/common/customers/customer-type-badge"
 import {
   Edit3,
   MapPin,
@@ -54,6 +55,7 @@ export function CustomerCard({
                 <h3 className="truncate text-base sm:text-lg font-bold text-slate-900">
                   {customer.customer_name}
                 </h3>
+                <CustomerTypeBadge type={customer.customer_type} />
                 <span className="inline-flex shrink-0 items-center rounded-md border border-purple-200/50 bg-purple-50 px-2 py-0.5 text-xs font-bold text-[#7c3aed] whitespace-nowrap">
                   {customer.booking_count === 1 ? "1 Booking" : `${customer.booking_count || 0} Bookings`}
                 </span>

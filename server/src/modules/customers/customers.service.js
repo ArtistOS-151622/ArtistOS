@@ -4,9 +4,9 @@ import { assertWritable } from "#src/shared/subscription/read-only.js"
 import { badRequest } from "#src/utils/api-error.js"
 
 // customer_stats view: includes the computed booking_count.
-const READ_FIELDS = "id, customer_name, phone, alt_phone, email, address, reference_by, birth_date, anniversary_date, created_at, booking_count"
+const READ_FIELDS = "id, customer_name, customer_type, phone, alt_phone, email, address, reference_by, birth_date, anniversary_date, created_at, booking_count"
 // Base customers table (no booking_count).
-const WRITE_FIELDS = "id, customer_name, phone, alt_phone, email, address, reference_by, birth_date, anniversary_date, created_at"
+const WRITE_FIELDS = "id, customer_name, customer_type, phone, alt_phone, email, address, reference_by, birth_date, anniversary_date, created_at"
 const MAX_PAGE_SIZE = 1000
 const DEFAULT_PAGE_SIZE = 20
 // The frontend matches on this exact string.
