@@ -26,7 +26,7 @@ import type {
   Customer,
   CustomerFormValues,
 } from "@/components/common/customers/customer-types";
-import { emptyCustomerForm } from "@/components/common/customers/customer-types";
+import { customerPayload, emptyCustomerForm } from "@/components/common/customers/customer-types";
 import { CustomerForm } from "@/components/common/customers/customer-form";
 import { AppModal } from "@/components/common/shared/app-modal";
 import { ConfirmDialog } from "@/components/common/shared/confirm-dialog";
@@ -486,14 +486,7 @@ export function BookingForm({
     setCustomerError("");
 
     try {
-      const payload = {
-        customer_name: newCustomerValues.customer_name.trim(),
-        phone: newCustomerValues.phone.trim(),
-        alt_phone: newCustomerValues.alt_phone.trim() || null,
-        email: newCustomerValues.email.trim() || null,
-        address: newCustomerValues.address.trim(),
-        reference_by: newCustomerValues.reference_by.trim() || null,
-      };
+      const payload = customerPayload(newCustomerValues);
 
       const { data } = await api.post<{ customer: Customer }>("/api/customers", payload);
       const newCust = data.customer;

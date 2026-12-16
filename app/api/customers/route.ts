@@ -1,3 +1,4 @@
+import { customerDates } from "@/server/src/shared/customer-dates"
 import { NextResponse, type NextRequest } from "next/server"
 
 import { checkIsReadOnly } from "@/lib/auth/subscription"
@@ -12,6 +13,8 @@ type CustomerInput = {
   alt_phone?: string | null
   email?: string | null
   address?: string
+  birth_date?: string | null
+  anniversary_date?: string | null
   reference_by?: string | null
 }
 
@@ -28,8 +31,12 @@ function validateCustomer(input: CustomerInput) {
   if (input.alt_phone?.trim() && !alt_phone) return { error: "Enter a valid alternative phone number including the country code." }
   if (!address) return { error: "Customer address is required." }
 
+  const dates = customerDates(input)
+  if (dates.error) return { error: dates.error }
+
   return {
     data: {
+      ...dates.data,
       customer_name,
       phone,
       email,
@@ -42,10 +49,10 @@ function validateCustomer(input: CustomerInput) {
 
 // Fields to SELECT from the customer_stats view (includes computed booking_count)
 const READ_FIELDS =
-  "id, customer_name, phone, alt_phone, email, address, reference_by, created_at, booking_count"
+  "id, customer_name, phone, alt_phone, email, address, reference_by, birth_date, anniversary_date, created_at, booking_count"
 // Fields to SELECT after writing to the base customers table (no booking_count column)
 const WRITE_FIELDS =
-  "id, customer_name, phone, alt_phone, email, address, reference_by, created_at"
+  "id, customer_name, phone, alt_phone, email, address, reference_by, birth_date, anniversary_date, created_at"
 
 export async function GET(request: NextRequest) {
   const session = getArtistSession(request)

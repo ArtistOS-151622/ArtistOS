@@ -1,3 +1,4 @@
+import { customerDates } from "#src/shared/customer-dates.js"
 import { normalizeE164Phone } from "#src/shared/phone.js"
 
 const trimmedOrUndefined = (value) => (typeof value === "string" ? value.trim() : undefined)
@@ -17,8 +18,12 @@ export function validateCustomer(input) {
   }
   if (!address) return { error: "Customer address is required." }
 
+  const dates = customerDates(input)
+  if (dates.error) return { error: dates.error }
+
   return {
     data: {
+      ...dates.data,
       customer_name,
       phone,
       email: trimmedOrUndefined(input.email) || null,

@@ -16,6 +16,8 @@ import {
   subMonths,
   parseISO
 } from "date-fns"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 
 type DatePickerProps = {
@@ -25,6 +27,9 @@ type DatePickerProps = {
   className?: string
   placeholder?: string
   id?: string
+  maxDate?: string
+  showYearPicker?: boolean
+  clearable?: boolean
   label?: string
 }
 
@@ -36,17 +41,20 @@ export function DatePicker({
   placeholder = "Select date...",
   id,
   label,
+  maxDate,
+  showYearPicker,
+  clearable,
 }: DatePickerProps) {
   const selectedDate = value ? parseISO(value) : null
-  const [currentMonth, setCurrentMonth] = React.useState(selectedDate || new Date())
+  const latest = maxDate ? parseISO(maxDate) : null
+  const lastYear = (latest ?? new Date()).getFullYear()
+  const [currentMonth, setCurrentMonth] = React.useState(selectedDate ?? latest ?? new Date())
   const [isOpen, setIsOpen] = React.useState(false)
 
-  // Sync currentMonth state when selectedDate changes from prop (e.g. during edit)
-  React.useEffect(() => {
-    if (selectedDate) {
-      setCurrentMonth(selectedDate)
-    }
-  }, [value])
+  function handleOpenChange(open: boolean) {
+    if (open) setCurrentMonth(selectedDate ?? latest ?? new Date())
+    setIsOpen(open)
+  }
 
   const monthStart = startOfMonth(currentMonth)
   const monthEnd = endOfMonth(monthStart)
@@ -119,26 +127,48 @@ export function DatePicker({
   }
 
   return (
-    <PopoverPrimitive.Root open={isOpen} onOpenChange={setIsOpen}>
+    <PopoverPrimitive.Root open={isOpen} onOpenChange={handleOpenChange}>
       {renderTrigger()}
 
       <PopoverPrimitive.Portal>
         <PopoverPrimitive.Positioner className="isolate z-50 outline-none" side="bottom" sideOffset={6} align="start">
-          <PopoverPrimitive.Popup className="z-50 rounded-2xl bg-white p-4 shadow-xl border border-slate-200/80 outline-none text-slate-900 duration-100 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 w-[300px]">
+          <PopoverPrimitive.Popup className="z-50 rounded-2xl bg-white p-4 shadow-xl border border-slate-200/80 outline-none text-slate-900 duration-100 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 w-[min(300px,calc(100vw-1rem))]">
             {/* Header */}
             <div className="flex items-center justify-between gap-2 pb-3">
               <button
                 type="button"
+                aria-label="Previous month"
                 onClick={() => setCurrentMonth(subMonths(currentMonth, 1))}
                 className="flex size-7 items-center justify-center rounded-lg border border-slate-100 bg-white hover:bg-slate-50 text-slate-600 transition"
               >
                 <ChevronLeft className="size-4" />
               </button>
-              <span className="text-sm font-semibold text-slate-800">
-                {format(currentMonth, "MMMM yyyy")}
-              </span>
+              {showYearPicker ? (
+                <DropdownMenu>
+                  <DropdownMenuTrigger className="rounded-lg px-2 py-1 text-sm font-semibold hover:bg-slate-50">
+                    {format(currentMonth, "MMMM yyyy")} ▾
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent className="max-h-60 overflow-y-auto">
+                    <DropdownMenuRadioGroup
+                      value={String(currentMonth.getFullYear())}
+                      onValueChange={(year) => {
+                        const month = new Date(Number(year), currentMonth.getMonth(), 1)
+                        setCurrentMonth(latest && month > latest ? latest : month)
+                      }}
+                    >
+                      {Array.from({ length: 126 }, (_, index) => String(lastYear - index)).map((year) => (
+                        <DropdownMenuRadioItem key={year} value={year}>{year}</DropdownMenuRadioItem>
+                      ))}
+                    </DropdownMenuRadioGroup>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              ) : (
+                <span className="text-sm font-semibold text-slate-800">{format(currentMonth, "MMMM yyyy")}</span>
+              )}
               <button
                 type="button"
+                aria-label="Next month"
+                disabled={!!latest && monthEnd >= latest}
                 onClick={() => setCurrentMonth(addMonths(currentMonth, 1))}
                 className="flex size-7 items-center justify-center rounded-lg border border-slate-100 bg-white hover:bg-slate-50 text-slate-600 transition"
               >
@@ -164,9 +194,10 @@ export function DatePicker({
                   <button
                     key={idx}
                     type="button"
+                    disabled={!!latest && day > latest}
                     onClick={() => handleSelect(day)}
                     className={cn(
-                      "flex size-8 items-center justify-center rounded-full text-xs font-medium transition outline-none",
+                      "flex h-8 w-full max-w-8 disabled:opacity-30 items-center justify-center rounded-full text-xs font-medium transition outline-none",
                       !isCurrent && "text-slate-300 hover:bg-slate-50",
                       isCurrent && !isSelected && "text-slate-700 hover:bg-slate-100",
                       isToday && !isSelected && "ring-1 ring-purple-400 text-purple-700",
@@ -178,6 +209,16 @@ export function DatePicker({
                 )
               })}
             </div>
+            {clearable && value && (
+              <Button type="button" variant="ghost" size="sm" className="mt-2 w-full"
+                onClick={() => {
+                  onChange("")
+                  setIsOpen(false)
+                }}
+              >
+                Clear date
+              </Button>
+            )}
           </PopoverPrimitive.Popup>
         </PopoverPrimitive.Positioner>
       </PopoverPrimitive.Portal>

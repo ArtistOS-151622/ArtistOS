@@ -67,7 +67,8 @@ export async function GET(request: NextRequest) {
     const endOfYearStr = `${currentYear}-12-31`
 
     // Execute queries in parallel
-    const [bookingsRes, upcomingRes, totalCustomersRes, completedCountRes, cancelledCountRes] = await Promise.all([
+    const monthDay = Number(todayStr.slice(5).replace("-", ""))
+    const [bookingsRes, upcomingRes, totalCustomersRes, completedCountRes, cancelledCountRes, celebrationsRes] = await Promise.all([
       // 1. Bookings for current year + previous month for MoM calculations
       supabase
         .from("bookings")
@@ -127,6 +128,12 @@ export async function GET(request: NextRequest) {
         .select("id", { count: "exact", head: true })
         .eq("user_id", session.id)
         .eq("status", "cancelled"),
+      supabase
+        .from("customers")
+        .select("id, customer_name, phone, birthday_md, anniversary_md")
+        .eq("user_id", session.id)
+        .or(`birthday_md.eq.${monthDay},anniversary_md.eq.${monthDay}`)
+        .order("customer_name"),
     ])
 
     if (bookingsRes.error) {
@@ -349,6 +356,13 @@ export async function GET(request: NextRequest) {
       artist_name: session.artist_name || "Artist",
       today: {
         dateStr: todayStr,
+        celebrations: celebrationsRes.error ? null : celebrationsRes.data.map((customer) => ({
+          id: customer.id,
+          name: customer.customer_name,
+          phone: customer.phone,
+          birthday: customer.birthday_md === monthDay,
+          anniversary: customer.anniversary_md === monthDay,
+        })),
         total: todayBookings.length,
         pending: pendingToday,
         confirmed: confirmedToday,

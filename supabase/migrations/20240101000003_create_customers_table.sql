@@ -13,10 +13,20 @@ create table if not exists public.customers (
   reference_by varchar(150),
   created_at timestamp with time zone default timezone('utc'::text, now()) not null,
   updated_at timestamp with time zone default timezone('utc'::text, now()) not null,
+  birth_date date,
+  anniversary_date date,
+  birthday_md smallint generated always as
+    (extract(month from birth_date)::int * 100 + extract(day from birth_date)::int) stored,
+  anniversary_md smallint generated always as
+    (extract(month from anniversary_date)::int * 100 + extract(day from anniversary_date)::int) stored,
   unique(user_id, phone)
 );
 
 create index if not exists customers_user_id_idx on public.customers(user_id);
+create index if not exists customers_birthday_idx on public.customers(user_id, birthday_md)
+  where birthday_md is not null;
+create index if not exists customers_anniversary_idx on public.customers(user_id, anniversary_md)
+  where anniversary_md is not null;
 
 drop trigger if exists customers_set_updated_at on public.customers;
 

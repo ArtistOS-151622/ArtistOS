@@ -13,7 +13,7 @@ import { ConfirmDialog } from "@/components/common/shared/confirm-dialog";
 import { CustomerCard } from "@/components/common/customers/customer-card";
 import { CustomerForm } from "@/components/common/customers/customer-form";
 import {
-  emptyCustomerForm,
+  customerPayload, emptyCustomerForm,
   type Customer,
   type CustomerFormValues,
 } from "@/components/common/customers/customer-types";
@@ -228,14 +228,7 @@ export function CustomerManager() {
   async function saveCustomer() {
     setLoading(true);
 
-    const payload = {
-      customer_name: values.customer_name.trim(),
-      phone: values.phone.trim(),
-      alt_phone: values.alt_phone.trim() || null,
-      email: values.email.trim() || null,
-      address: values.address.trim(),
-      reference_by: values.reference_by.trim() || null,
-    };
+    const payload = customerPayload(values);
 
     try {
       const { data } = editing
@@ -302,6 +295,8 @@ export function CustomerManager() {
       alt_phone: customer.alt_phone ?? "",
       email: customer.email ?? "",
       address: customer.address,
+      birth_date: customer.birth_date ?? "",
+      anniversary_date: customer.anniversary_date ?? "",
       reference_by: customer.reference_by ?? "",
     });
   }

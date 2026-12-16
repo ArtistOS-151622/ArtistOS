@@ -14,7 +14,7 @@ import { Button } from "@/components/ui/button";
 import { CustomerForm } from "@/components/common/customers/customer-form";
 import { BookingForm } from "@/components/common/bookings/booking-form";
 import {
-  emptyCustomerForm,
+  customerPayload, emptyCustomerForm,
   type CustomerFormValues,
 } from "@/components/common/customers/customer-types";
 import {
@@ -51,14 +51,7 @@ export function QuickAddModals({
 
   async function saveCustomer() {
     setCustomerLoading(true);
-    const payload = {
-      customer_name: customerValues.customer_name.trim(),
-      phone: customerValues.phone.trim(),
-      alt_phone: customerValues.alt_phone.trim() || null,
-      email: customerValues.email.trim() || null,
-      address: customerValues.address.trim(),
-      reference_by: customerValues.reference_by.trim() || null,
-    };
+    const payload = customerPayload(customerValues);
 
     try {
       await api.post("/api/customers", payload);

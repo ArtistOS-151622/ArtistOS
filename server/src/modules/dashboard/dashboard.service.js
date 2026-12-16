@@ -95,7 +95,8 @@ export async function getDashboard(session) {
   const prevMonthStr = `${prevMonthYear}-${String(prevMonth).padStart(2, "0")}-01`
   const endOfYearStr = `${currentYear}-12-31`
 
-  const [bookingsRes, upcomingRes, totalCustomersRes, completedCountRes, cancelledCountRes] = await Promise.all([
+  const monthDay = Number(todayStr.slice(5).replace("-", ""))
+  const [bookingsRes, upcomingRes, totalCustomersRes, completedCountRes, cancelledCountRes, celebrationsRes] = await Promise.all([
     // Current year + previous month (for month-over-month figures).
     supabase
       .from("bookings")
@@ -125,6 +126,12 @@ export async function getDashboard(session) {
       .select("id", { count: "exact", head: true })
       .eq("user_id", userId)
       .eq("status", "cancelled"),
+    supabase
+      .from("customers")
+      .select("id, customer_name, phone, birthday_md, anniversary_md")
+      .eq("user_id", session.id)
+      .or(`birthday_md.eq.${monthDay},anniversary_md.eq.${monthDay}`)
+      .order("customer_name"),
   ])
 
   if (bookingsRes.error) throw new ApiError(500, bookingsRes.error.message || "Failed to load dashboard data")
@@ -248,6 +255,13 @@ export async function getDashboard(session) {
     artist_name: session.artist_name || "Artist",
     today: {
       dateStr: todayStr,
+      celebrations: celebrationsRes.error ? null : celebrationsRes.data.map((customer) => ({
+        id: customer.id,
+        name: customer.customer_name,
+        phone: customer.phone,
+        birthday: customer.birthday_md === monthDay,
+        anniversary: customer.anniversary_md === monthDay,
+      })),
       total: todayBookings.length,
       pending: countToday("pending"),
       confirmed: countToday("confirmed"),

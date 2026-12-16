@@ -1,11 +1,18 @@
 "use client";
 
 import { useState } from "react";
+import { todayInIndia, validCustomerDate } from "@/server/src/shared/customer-dates";
 import { Mail, MapPin, User, Users } from "lucide-react";
 
 import type { CustomerFormValues } from "@/components/common/customers/customer-types";
+import { DatePicker } from "@/components/common/shared/date-picker";
 import { FloatingInput } from "@/components/common/shared/floating-input";
 import { InternationalPhoneInput } from "@/components/common/shared/international-phone-input";
+
+const dateFields = [
+  { key: "birth_date", label: "Birth date" },
+  { key: "anniversary_date", label: "Anniversary" },
+] as const;
 
 type CustomerFormProps = {
   values: CustomerFormValues;
@@ -54,6 +61,12 @@ export function CustomerForm({
           newErrors.alt_phone = "Enter a valid alternative phone number.";
         }
         if (!values.address?.trim()) newErrors.address = "Please fill out this field.";
+
+        for (const { key } of dateFields) {
+          if (!validCustomerDate(values[key])) {
+            newErrors[key] = "Enter a valid date on or before today.";
+          }
+        }
 
         if (Object.keys(newErrors).length > 0) {
           setErrors(newErrors);
@@ -107,6 +120,22 @@ export function CustomerForm({
         disabled={loading}
         error={errors.email}
       />
+
+      {dateFields.map(({ key, label }) => (
+        <div key={key} className="min-w-0">
+          <DatePicker
+            id={key}
+            label={label + " (optional)"}
+            maxDate={todayInIndia()}
+            showYearPicker
+            clearable
+            value={values[key]}
+            onChange={(date) => set(key, date)}
+            disabled={loading}
+          />
+          {errors[key] && <p role="alert" className="mt-1 text-xs text-red-500">{errors[key]}</p>}
+        </div>
+      ))}
 
       <FloatingInput
         id="address"

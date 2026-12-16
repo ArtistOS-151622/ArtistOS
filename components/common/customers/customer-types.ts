@@ -6,6 +6,8 @@ export type Customer = {
   email?: string | null
   address: string
   reference_by?: string | null
+  birth_date?: string | null
+  anniversary_date?: string | null
   created_at?: string
   booking_count?: number
 }
@@ -17,6 +19,8 @@ export type CustomerFormValues = {
   email: string
   address: string
   reference_by: string
+  birth_date: string
+  anniversary_date: string
 }
 
 export const emptyCustomerForm: CustomerFormValues = {
@@ -26,4 +30,19 @@ export const emptyCustomerForm: CustomerFormValues = {
   email: "",
   address: "",
   reference_by: "",
+  birth_date: "",
+  anniversary_date: "",
+}
+
+export function customerPayload(values: CustomerFormValues) {
+  return {
+    customer_name: values.customer_name.trim(),
+    phone: values.phone.trim(),
+    alt_phone: values.alt_phone.trim() || null,
+    email: values.email.trim() || null,
+    address: values.address.trim(),
+    reference_by: values.reference_by.trim() || null,
+    birth_date: values.birth_date || null,
+    anniversary_date: values.anniversary_date || null,
+  }
 }

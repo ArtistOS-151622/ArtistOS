@@ -1,5 +1,6 @@
 "use client";
 
+import { TodayCelebrations, type Celebration } from "@/components/common/dashboard/today-celebrations";
 import useSWR from "swr";
 import Link from "next/link";
 import {
@@ -39,6 +40,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 type DashboardData = {
   artist_name: string;
   today: {
+    celebrations: Celebration[] | null;
     dateStr: string;
     total: number;
     pending: number;
@@ -349,6 +351,8 @@ export default function DashboardPage() {
           </Link>
         </CardContent>
       </Card>
+
+      <TodayCelebrations customers={data.today.celebrations} />
 
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
         {metrics.map((metric) => (
