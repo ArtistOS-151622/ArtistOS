@@ -5,7 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Filter, Loader2, Plus, Search, User, MessageSquare } from "lucide-react";
 import { toast } from "sonner";
 import { api, getErrorMessage, isApiError } from "@/lib/api";
-import { mutate } from "swr";
+import { revalidate } from "@/lib/swr/cache";
 import { invalidateCalendarBookings } from "@/lib/bookings/calendar-cache";
 import { invalidateCustomerList } from "@/lib/hooks/use-lookups";
 
@@ -258,7 +258,7 @@ export function CustomerManager() {
         invalidateCustomerList();
         if (editing && editing.customer_type !== savedCustomer.customer_type) {
           invalidateCalendarBookings();
-          void mutate("/api/dashboard");
+          void revalidate("/api/dashboard");
         }
         cancelEdit();
       }

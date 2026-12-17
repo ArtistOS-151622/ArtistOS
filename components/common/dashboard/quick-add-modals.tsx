@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { mutate } from "swr";
+import { revalidate } from "@/lib/swr/cache";
 import { User, Calendar, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { api, getErrorMessage, isApiError } from "@/lib/api";
@@ -57,7 +57,7 @@ export function QuickAddModals({
     try {
       await api.post("/api/customers", payload);
       toast.success("Customer added successfully!");
-      void mutate("/api/dashboard");
+      void revalidate("/api/dashboard");
       invalidateCustomerList();
       setCustomerModalOpen(false);
       setCustomerValues(emptyCustomerForm);
@@ -125,10 +125,10 @@ export function QuickAddModals({
 
       // Show toast ONLY after uploads finish
       toast.success("Booking created successfully!");
-      void mutate("/api/dashboard");
+      void revalidate("/api/dashboard");
       // Reference images used storage quota.
       if (hasImagesToUpload) invalidateStorageInfo();
-      void mutate((key) => typeof key === "string" && key.startsWith("/api/bookings/counts"));
+      void revalidate((key) => typeof key === "string" && key.startsWith("/api/bookings/counts"));
       invalidateCalendarBookings();
       setBookingModalOpen(false);
       setBookingValues(emptyBookingForm);

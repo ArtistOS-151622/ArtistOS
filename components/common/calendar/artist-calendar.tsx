@@ -54,15 +54,12 @@ export function ArtistCalendar() {
   const [date, setDate] = useState(new Date())
   const [view, setView] = useState<View>("month")
 
-  // Each month window is cached (SWR): going back to a month already seen, or
-  // toggling list <-> calendar on the bookings page, shows it instantly.
+  // Each month window is fetched fresh when shown (no caching, see lib/swr/config.ts).
   // Fetch a generous window around the current month (2 weeks either side).
   const rangeStart = format(subDays(startOfMonth(date), 14), "yyyy-MM-dd")
   const rangeEnd = format(addDays(endOfMonth(date), 14), "yyyy-MM-dd")
   const { data, isLoading: loading } = useSWR<{ bookings?: Booking[] }>(
-    calendarBookingsKey(rangeStart, rangeEnd),
-    // Keep showing the previous month (under the loading overlay) while a new one loads.
-    { keepPreviousData: true }
+    calendarBookingsKey(rangeStart, rangeEnd)
   )
 
   const events = useMemo<CalendarEvent[]>(

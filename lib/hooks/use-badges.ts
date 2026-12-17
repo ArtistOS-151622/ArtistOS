@@ -1,4 +1,6 @@
-import useSWR, { mutate } from "swr"
+import useSWR from "swr"
+
+import { revalidate, updateCached } from "@/lib/swr/cache"
 
 /** Unread notifications + new inquiries, for the sidebar and topbar badges. */
 export const BADGES_URL = "/api/badges"
@@ -20,14 +22,13 @@ export function useBadges() {
 
 /** Refetch the counts now, e.g. after an inquiry is converted or cancelled. */
 export function refreshBadges() {
-  void mutate(BADGES_URL)
+  revalidate(BADGES_URL)
 }
 
 /** Update the unread count instantly (optimistic), without a request. */
 export function updateUnreadNotifications(update: (count: number) => number) {
-  void mutate<BadgeCounts>(
+  updateCached<BadgeCounts>(
     BADGES_URL,
-    (current) => current && { ...current, unread_notifications: Math.max(0, update(current.unread_notifications)) },
-    { revalidate: false }
+    (current) => current && { ...current, unread_notifications: Math.max(0, update(current.unread_notifications)) }
   )
 }

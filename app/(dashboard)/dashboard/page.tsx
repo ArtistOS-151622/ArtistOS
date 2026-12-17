@@ -112,12 +112,7 @@ const revenueChartConfig = {
 export default function DashboardPage() {
   const { data, error, isLoading, mutate } = useSWR<DashboardData>(
     "/api/dashboard",
-    {
-      revalidateOnFocus: true,
-      revalidateOnMount: true,
-      dedupingInterval: 2000,
-      keepPreviousData: true,
-    },
+    { revalidateOnFocus: true },
   );
 
   if (isLoading && !data) {

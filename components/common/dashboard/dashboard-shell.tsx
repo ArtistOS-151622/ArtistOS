@@ -7,6 +7,7 @@ import { SubscriptionGuardProvider } from "@/components/common/subscription/subs
 import { usePathname } from "next/navigation";
 import { SWRConfig } from "swr";
 import { swrConfig } from "@/lib/swr/config";
+import { PageSWRCache } from "@/lib/swr/page-cache";
 import { getDashboardSection } from "@/lib/dashboard/sections";
 import type { ReactNode } from "react";
 
@@ -27,7 +28,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
                   <DashboardTopbar />
                 </div>
                 <div className="mt-3 sm:mt-4 lg:mt-6 flex-1 overflow-y-auto overflow-x-hidden custom-scrollbar pr-0.5 sm:pr-1 pb-24 lg:pb-0 w-full max-w-full min-w-0">
-                  {children}
+                  <PageSWRCache>{children}</PageSWRCache>
                 </div>
               </section>
             </div>

@@ -1,7 +1,8 @@
 "use client"
 
 import { useState } from "react"
-import useSWR, { mutate } from "swr"
+import useSWR from "swr"
+import { revalidate } from "@/lib/swr/cache"
 import Link from "next/link"
 import { ArrowLeft, Download, FolderOpen, HardDrive, LayoutGrid, List, Loader2, Search, Share2, Trash2, X } from "lucide-react"
 import { useParams } from "next/navigation"
@@ -31,12 +32,12 @@ type FolderDetailResponse = {
 }
 
 /**
- * The portfolio list shows each folder's count, size and share state. Mark it
- * stale after a change here: no request now (nothing on screen uses it), but
- * the next visit to /portfolio refetches instead of reusing the cached list.
+ * The portfolio list shows each folder's count, size and share state. Refetch
+ * it after a change here, in case something on screen uses it; /portfolio
+ * always loads it fresh anyway.
  */
 function invalidateFolderList() {
-  void mutate(FOLDERS_URL)
+  void revalidate(FOLDERS_URL)
 }
 
 export default function PortfolioFolderPage() {

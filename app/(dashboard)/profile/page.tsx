@@ -4,7 +4,8 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import { Loader2, Phone, Save, User, Building2, MapPin, Mail, LogOut, ImageIcon, Smartphone, Download, Camera } from "lucide-react"
 import { useRouter } from "next/navigation"
-import useSWR, { mutate } from "swr"
+import useSWR from "swr"
+import { revalidate } from "@/lib/swr/cache"
 
 import { PageHeader } from "@/components/common/dashboard/dashboard-header-context"
 import { PwaInstallGuideModal } from "@/components/common/pwa/pwa-install-guide-modal"
@@ -91,7 +92,7 @@ export default function ProfilePage() {
       const { data: json } = await api.post("/api/portfolio/files/upload", body, { timeout: 0 })
       if (json.status) {
         await loadProfile()
-        void mutate(AUTH_ME_URL)
+        void revalidate(AUTH_ME_URL)
       }
     } catch (err) {
       // Over the storage quota: offer the storage plans.
@@ -199,7 +200,7 @@ export default function ProfilePage() {
       setSuccess("Profile updated successfully!")
       // The save re-issues the session cookie with the new name; reload the
       // topbar user menu from it. (router.refresh() refetched nothing here.)
-      void mutate(AUTH_ME_URL)
+      void revalidate(AUTH_ME_URL)
       setTimeout(() => setSuccess(""), 3000)
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Save failed")

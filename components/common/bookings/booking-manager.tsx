@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import dynamic from "next/dynamic";
-import { mutate } from "swr";
+import { revalidate } from "@/lib/swr/cache";
 import { api, getErrorMessage } from "@/lib/api";
 import type { BookingServiceRows } from "@/components/common/services/package-coverage";
 import { submitBooking } from "@/components/common/bookings/submit-booking";
@@ -251,8 +251,8 @@ export function BookingManager() {
       // Show success toast ONLY after all uploads and saves are complete
       toast.success(editing ? "Booking updated successfully" : "Booking created successfully");
 
-      void mutate("/api/dashboard");
-      void mutate((key) => typeof key === "string" && key.startsWith("/api/bookings/counts"));
+      void revalidate("/api/dashboard");
+      void revalidate((key) => typeof key === "string" && key.startsWith("/api/bookings/counts"));
       invalidateCalendarBookings();
 
       if (editing) pendingScrollId.current = editing.id;
@@ -302,14 +302,14 @@ export function BookingManager() {
 
     try {
       await api.delete(`/api/bookings/${deleting.id}`);
-      void mutate(key => typeof key === "string" && key.startsWith("/api/services/packages"));
+      void revalidate(key => typeof key === "string" && key.startsWith("/api/services/packages"));
       toast.success("Booking deleted successfully");
       const targetId = deleting.id;
       // Optimistically remove deleted booking from state immediately without multi-page waterfall!
       setBookings((prev) => prev.filter((b) => b.id !== targetId));
       setDeleting(null);
-      void mutate("/api/dashboard");
-      void mutate((key) => typeof key === "string" && key.startsWith("/api/bookings/counts"));
+      void revalidate("/api/dashboard");
+      void revalidate((key) => typeof key === "string" && key.startsWith("/api/bookings/counts"));
       invalidateCalendarBookings();
     } catch (err) {
       toast.error(getErrorMessage(err, "Unable to delete booking."));

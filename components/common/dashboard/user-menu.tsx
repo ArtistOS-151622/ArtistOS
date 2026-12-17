@@ -42,10 +42,7 @@ export function UserMenu({
   const pathname = usePathname() || ""
   const isProfileActive = pathname.includes("/profile") || pathname.includes("/billing") || pathname.includes("/support")
 
-  const { data: authData } = useSWR(
-    propName ? null : "/api/auth/me",
-    { dedupingInterval: 60000 }
-  )
+  const { data: authData } = useSWR(propName ? null : "/api/auth/me")
 
   useEffect(() => {
     if (propName) {

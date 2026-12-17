@@ -1,7 +1,7 @@
 "use client"
 import { useState } from "react"
 import { createPortal } from "react-dom"
-import { mutate } from "swr"
+import { revalidate } from "@/lib/swr/cache"
 import { toast } from "sonner"
 import {
   Package,
@@ -294,7 +294,7 @@ function Packages({
       await api.post(packagesUrl, payload)
       setAction(undefined)
       toast.success("Packages updated")
-      await mutate((k) => typeof k === "string" && k.startsWith(packagesUrl))
+      await revalidate((k) => typeof k === "string" && k.startsWith(packagesUrl))
     } catch (e) {
       toast.error(getErrorMessage(e, "Could not update package"))
     } finally {
@@ -308,7 +308,7 @@ function Packages({
       setClient(String(result.data.customer.id))
       setNewClient(emptyCustomerForm)
       setAdding(false)
-      await mutate(packagesUrl)
+      await revalidate(packagesUrl)
     } catch (e) {
       toast.error(getErrorMessage(e, "Could not create customer"))
     } finally {

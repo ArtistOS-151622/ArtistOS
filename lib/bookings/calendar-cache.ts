@@ -1,7 +1,7 @@
-import { mutate } from "swr"
+import { revalidate } from "@/lib/swr/cache"
 
 /**
- * The calendar caches each month window under a key starting with this prefix
+ * The calendar loads each month window under a key starting with this prefix
  * (the bookings list page uses /api/bookings?search=..., so it never matches).
  * Kept apart from the calendar component so callers don't pull in
  * react-big-calendar just to invalidate it.
@@ -13,10 +13,9 @@ export function calendarBookingsKey(startDate: string, endDate: string) {
 }
 
 /**
- * Mark every cached calendar month stale after a booking is created, edited,
- * deleted or converted. No request is sent unless a calendar is on screen;
- * otherwise the next calendar visit refetches instead of using the cache.
+ * Refetch the calendar month on screen after a booking is created, edited,
+ * deleted or converted. No request is sent unless a calendar is on screen.
  */
 export function invalidateCalendarBookings() {
-  void mutate((key) => typeof key === "string" && key.startsWith(CALENDAR_BOOKINGS_PREFIX))
+  revalidate((key) => typeof key === "string" && key.startsWith(CALENDAR_BOOKINGS_PREFIX))
 }

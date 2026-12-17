@@ -10,7 +10,8 @@ import {
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { format } from "date-fns"
-import useSWR, { mutate } from "swr"
+import useSWR from "swr"
+import { revalidate } from "@/lib/swr/cache"
 import { toast } from "sonner"
 
 import { api } from "@/lib/api"
@@ -179,7 +180,7 @@ export default function BillingPage() {
       if (json.data.free_plan) {
         toast.success("Free plan activated successfully!")
         mutateBilling()
-        mutate("/api/subscription-status")
+        void revalidate("/api/subscription-status")
         setLoadingPlanId(null)
         return
       }
@@ -214,7 +215,7 @@ export default function BillingPage() {
 
             toast.success("Subscription updated successfully!")
             mutateBilling()
-            mutate("/api/subscription-status")
+            void revalidate("/api/subscription-status")
           } catch (err) {
             toast.error(err instanceof Error ? err.message : "Verification failed")
           } finally {

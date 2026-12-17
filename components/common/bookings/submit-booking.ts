@@ -1,4 +1,4 @@
-import { mutate } from "swr";
+import { revalidate } from "@/lib/swr/cache";
 import { toast } from "sonner";
 
 import { api, getErrorMessage, isApiError } from "@/lib/api";
@@ -25,7 +25,7 @@ export async function submitBooking<B>(
       : await api.post<SubmitBookingResponse<B>>("/api/bookings", payload, config);
 
     if (data.booking) {
-      void mutate(key => typeof key === "string" && key.startsWith("/api/services/packages"));
+      void revalidate(key => typeof key === "string" && key.startsWith("/api/services/packages"));
       return data.booking;
     }
     toast.error(`Unable to save booking. Reference: ${data.requestId ?? requestId}`);

@@ -1,7 +1,7 @@
 import axios, { type AxiosError, type InternalAxiosRequestConfig } from "axios"
-import { mutate } from "swr"
 
 import { toApiError } from "@/lib/api/errors"
+import { revalidate } from "@/lib/swr/cache"
 
 declare module "axios" {
   interface AxiosRequestConfig {
@@ -98,7 +98,7 @@ api.interceptors.response.use(
 
     // Subscription lapsed mid-session: refresh the status so the read-only modal and overlay appear.
     if (error.status === 403 && (error.code === READ_ONLY_CODE || error.message === READ_ONLY_MESSAGE)) {
-      void mutate(SUBSCRIPTION_STATUS_KEY)
+      void revalidate(SUBSCRIPTION_STATUS_KEY)
     }
 
     return Promise.reject(error)
