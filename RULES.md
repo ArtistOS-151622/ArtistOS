@@ -31,7 +31,7 @@
 
 - **TypeScript strict mode** — no `any` unless absolutely unavoidable (add a comment explaining why).
 - **Imports** — use path aliases (`@/lib/...`, `@/components/...`), not relative `../../` chains.
-- **Server vs. Client** — Route handlers and server components use `lib/supabase/server.ts`; browser components use `lib/supabase/client.ts`.
+- **Backend** — API code lives in the Express server (`server/`). Never add `app/api` routes or query Supabase from the Next app; the frontend calls the API only through `api` from `@/lib/api`.
 - **Error handling** — all API routes must return structured JSON `{ error: string }` on failure with the correct HTTP status code.
 - **Environment variables** — never hard-code secrets. Use `process.env.VAR_NAME` and document new vars in `.env.local.example` if one exists.
 - **No console.log in production paths** — use structured error objects instead.
@@ -54,8 +54,8 @@
 - **Feature module pattern**: `*-manager.tsx` · `*-form.tsx` · `*-card.tsx` · `*-types.ts`
 - **Shared primitives**: `AppModal`, `ConfirmDialog`, `AppLoader`, `DatePicker`, `TimePicker`, `FormDropdown` — use these, don't reinvent them.
 - **Header injection**: use `HeaderPortal` from `dashboard-header-context.tsx` to push content into the topbar.
-- **Payments**: webhook (`app/api/webhooks/razorpay`) is the source of truth for payment state, not the client-side verify call.
-- **File storage**: Cloudflare R2 via `lib/r2/` — never Supabase Storage.
+- **Payments**: webhook (Express `/api/webhooks/razorpay` on api.artistos.in) is the source of truth for payment state, not the client-side verify call.
+- **File storage**: Cloudflare R2 via `server/src/integrations/r2/` — never Supabase Storage.
 
 ---
 

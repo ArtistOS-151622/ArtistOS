@@ -41,7 +41,7 @@
 
 ## File Storage
 
-- Cloudflare R2 via S3-compatible SDK — `lib/r2/client.ts`, `lib/r2/keys.ts`, `lib/r2/url.ts`.
+- Cloudflare R2 via S3-compatible SDK — `server/src/integrations/r2/` (Express).
 - **Never** Supabase Storage.
 - Free tier = `STORAGE_FREE_TIER_BYTES`. Paid tiers in `storage_plans` table.
 - Shares expire via cron: `/api/cron/portfolio/expire-shares` on the Express API (called daily by cron-job.org).
@@ -71,9 +71,9 @@
 ## Route Structure
 
 - `app/(dashboard)/` → authenticated route group with shared `DashboardShell`.
-- `app/api/**/route.ts` → REST-ish endpoints (match resources 1:1 mostly).
-- `app/api/webhooks/razorpay` → server-to-server, no user session.
-- `app/api/cron/**` → cron endpoints (Authorization Bearer `CRON_SECRET`).
+- **No `app/api`** — all endpoints are Express routes in `server/src/modules/` on `https://api.artistos.in` (same `/api/...` paths as the old Next routes).
+- `/api/webhooks/razorpay` (Express) → server-to-server, no user session.
+- `/api/cron/**` (Express) → cron endpoints (Authorization Bearer `CRON_SECRET`).
 - Public pages (`/`, `/login`, `/signup`) → outside `(dashboard)` group.
 
 ---
@@ -93,6 +93,7 @@
 
 | Date | Lesson |
 |---|---|
+| 2026-12-17 | Removed the old Next.js backend: all of `app/api/**`, the 41 `lib/` files only it used (supabase, r2, razorpay, push, whatsapp, notifications, billing…), their root tests, and backend-only npm deps. `proxy.ts` no longer matches `/api/*` (Express does admin + read-only checks). Vercel needs `NEXT_PUBLIC_API_URL`; the Razorpay webhook points at Express. Backend work = `server/`. |
 | 2026-12-17 | Frontend caching is OFF: SWR `dedupingInterval: 0`, and `PageSWRCache` (`lib/swr/page-cache.tsx`) gives each dashboard page a fresh cache per pathname. Never `import { mutate } from "swr"` — it only reaches the layout cache; use `revalidate()` / `updateCached()` from `lib/swr/cache.ts`. `public/sw.js` has no fetch handler/offline cache (push only). Details: `docs/optimization/frontend-caching.txt` [8]. |
 | 2026-11-19 | Crons are scheduled **externally by cron-job.org** (GitHub Actions `cron.yml` removed). It calls `https://api.artistos.in/api/cron/**` (Express, not Vercel) with `Bearer CRON_SECRET`: `scan-bookings` every 5 min (it also sends the queue, so no separate `dispatch` job), `daily-agenda` at 05:00 IST, `expire-shares` daily. Express has no in-process scheduler. Jobs are safe to re-run (unique index on `notification_events`). |
 | 2026-11-18 | Browser → API calls go through `api` from `@/lib/api` (axios; `NEXT_PUBLIC_API_URL` base, cookies, `ApiError`, 401 → /login). Never `fetch("/api…")` or `import axios` directly (lint rule). Show errors with `getErrorMessage(err, "fallback")`. `request.cookies` in Next collapses duplicate cookie names (Map) — use `getAllCookieValues()` from `lib/auth/session.ts`. `pnpm-lock.yaml` IS tracked now. Test alias hook resolves `@/dir` → `dir/index.ts`. |

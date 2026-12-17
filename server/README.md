@@ -1,7 +1,7 @@
 # ArtistOS API
 
 Express 5 REST API for ArtistOS, plain JavaScript (ESM, no build step). It replaces the Next.js
-route handlers in `app/api/**`; see `../plans/2026-11-16-express-backend-migration.md`.
+route handlers that used to live in `app/api/**` (removed 2026-12-17); see `../plans/2026-11-16-express-backend-migration.md`.
 
 ## Run locally
 
