@@ -1,0 +1,339 @@
+ArtistOS - Frontend Caching
+===========================
+Audit date: 2026-12-17
+Scope: everything under app/, components/, lib/ that runs in the browser, plus
+public/sw.js and next.config.ts.
+
+Summary:
+  Frontend caching is almost entirely SWR (in-memory cache of /api/* JSON
+  responses, lives for the life of the browser tab). Two small extra layers:
+  the PWA service worker (offline app-shell fallback) and localStorage (PWA
+  flags only). There is NO Next.js data caching and NO API data is written to
+  browser storage.
+
+  !! CHANGED (2026-12-17): SWR caching is now OFF and the service worker's
+     offline cache is removed - see [8] at the end. Sections [1]-[7] describe
+     the state BEFORE that change.
+
+    Layer           Where                               Holds                     Lifetime
+    --------------  ----------------------------------  ------------------------  -------------------------
+    SWR             lib/swr/config.ts, lib/hooks/,      /api/* JSON responses     In memory, until reload
+                    ~20 page/component call sites                                 or invalidation
+    Service worker  public/sw.js                        /, /login, /signup,       Cache Storage, per cache
+                                                        2 icons                   version
+    localStorage    components/common/pwa/, profile     PWA install/dismiss       Until cleared
+                    page                                flags
+
+
+-------------------------------------------------------------------------------
+[1] SWR GLOBAL CONFIG
+-------------------------------------------------------------------------------
+    Files: components/common/dashboard/dashboard-shell.tsx  (line 19)
+           lib/swr/config.ts
+
+    DashboardShell wraps every dashboard page in <SWRConfig value={swrConfig}>.
+    Defaults:
+      - fetcher: jsonFetcher -> api.get(url) (shared axios client: base URL,
+        cookies, 401 -> /login).
+      - dedupingInterval: 10 s. Same key requested again within 10 s reuses
+        the in-flight / cached response.
+      - revalidateOnFocus: false. Returning to the tab does NOT refetch;
+        hooks opt in one by one.
+      - focusThrottleInterval: 60 s. Opted-in focus refetches run at most
+        once a minute.
+      - errorRetryCount: 3. Network and 5xx errors retry up to 3 times.
+      - shouldRetryOnError: no retry on 4xx (unauthorized, not found,
+        validation).
+
+    Pages outside the shell (landing page, admin) are NOT under this config
+    and pass their own fetcher.
+
+    The axios client also touches the cache: on a 403 read-only response it
+    calls mutate("/api/subscription-status") so the read-only overlay appears
+    (lib/api/client.ts, line ~101).
+
+
+-------------------------------------------------------------------------------
+[2] SHARED CACHE HOOKS (one cache key each, shared by every reader)
+-------------------------------------------------------------------------------
+
+[2a] useServices
+    File: lib/hooks/use-lookups.ts
+    Key: /api/services
+    Reuse: deduped 60 s. `enabled: false` skips loading until a modal opens.
+    Invalidated by: invalidateServices() from service-manager.tsx.
+    addService() inserts a new service into the cache (revalidate: false).
+
+[2b] useCustomerList
+    File: lib/hooks/use-lookups.ts
+    Key: /api/customers (first page, 20 most recent; booking form dropdown)
+    Reuse: deduped 60 s.
+    Invalidated by: invalidateCustomerList() from customer-manager.tsx and
+    quick-add-modals.tsx.
+    addCustomer() inserts a new customer into the cache (revalidate: false).
+
+[2c] useStorageInfo
+    File: lib/hooks/use-lookups.ts
+    Key: /api/portfolio/storage-info
+    Reuse: global 10 s dedupe (kept short: quota changes with every upload).
+    Invalidated by: invalidateStorageInfo() after uploads in booking-manager,
+    course-manager, quick-add-modals.
+
+[2d] useBadges
+    File: lib/hooks/use-badges.ts
+    Key: /api/badges
+    Refresh: polls every 60 s (one poll for the whole app).
+    refreshBadges() refetches now; updateUnreadNotifications() changes the
+    unread count in the cache without a request.
+
+[2e] useSubscriptionGuard
+    File: lib/hooks/use-subscription-guard.ts
+    Key: /api/subscription-status
+    Refresh: polls every 5 min, plus on tab focus (opted in).
+    Also refreshed by: billing page after payment, axios 403 handler.
+
+[2f] Calendar months
+    Files: components/common/calendar/artist-calendar.tsx  (line ~62)
+           lib/bookings/calendar-cache.ts
+    Key: /api/bookings?start_date=...&end_date=...
+    One cache entry per month (+/- 14 days around it). keepPreviousData keeps
+    the old month on screen while the next loads.
+    invalidateCalendarBookings() marks every cached month stale. It sends no
+    request unless a calendar is on screen.
+    Note: the prefix /api/bookings?start_date= never matches the bookings
+    list (/api/bookings?search=...), on purpose.
+
+
+-------------------------------------------------------------------------------
+[3] PAGES AND COMPONENTS USING SWR
+-------------------------------------------------------------------------------
+
+    Dashboard              app/(dashboard)/dashboard/page.tsx
+                           /api/dashboard
+                           refetch on mount + focus, 2 s dedupe, keepPreviousData
+
+    Notifications          app/(dashboard)/notifications/page.tsx
+                           /api/notifications
+                           polls every 60 s; mark-read updates cache locally
+
+    Portfolio              app/(dashboard)/portfolio/page.tsx
+                           folder list, /api/portfolio/storage-info
+
+    Portfolio folder       app/(dashboard)/portfolio/[folderUuid]/page.tsx
+                           folder detail, storage info
+                           local updates (revalidate: false); clears folder list
+
+    Billing                app/(dashboard)/billing/page.tsx
+                           /api/billing, /api/platform-subscriptions
+                           refreshes subscription status after payment
+
+    Profile                app/(dashboard)/profile/page.tsx
+                           storage info, /api/auth/me (refreshed after save)
+
+    User menu              components/common/dashboard/user-menu.tsx
+                           /api/auth/me, 60 s dedupe; skipped when name is a prop
+
+    Booking date filter    components/common/bookings/booking-date-filter.tsx
+                           /api/bookings/counts..., refetch on focus
+
+    Packages               components/common/services/package-data.tsx
+                           /api/services/packages...
+
+    Reports                components/common/reports/report-{payment,service,customer}-tab.tsx
+                           report endpoints per date range
+
+    Landing pricing        app/page.tsx  (line ~1026)
+                           /api/platform-subscriptions, own fetcher (outside shell)
+
+    Admin plans            app/admin/settings/platform-subscriptions.tsx
+                           /api/admin/platform-subscriptions, own fetcher
+
+
+-------------------------------------------------------------------------------
+[4] INVALIDATION AFTER CHANGES
+-------------------------------------------------------------------------------
+
+    Booking saved / deleted
+      Source: booking-manager.tsx, quick-add-modals.tsx
+      Clears: /api/dashboard, /api/bookings/counts*, calendar months,
+              /api/services/packages*, storage info (if images uploaded)
+
+    Customer saved / deleted
+      Source: customer-manager.tsx, quick-add-modals.tsx
+      Clears: customer list; calendar months + /api/dashboard when a name
+              changes
+
+    Service saved / deleted
+      Source: service-manager.tsx
+      Clears: /api/services
+
+    Inquiry converted
+      Source: inquiry-manager.tsx
+      Clears: calendar months
+
+    Course images changed
+      Source: course-manager.tsx
+      Clears: storage info
+
+    Package sold
+      Source: submit-booking.ts, packages.tsx
+      Clears: /api/services/packages*
+
+
+-------------------------------------------------------------------------------
+[5] SERVICE WORKER CACHE
+-------------------------------------------------------------------------------
+    File: public/sw.js
+    Registered in: components/common/pwa/pwa-install-prompt.tsx (line ~48),
+    with updateViaCache: "none".
+
+    This is an offline fallback, not a performance cache.
+    - Cache name: artistos-pwa-v3. Bumping the version deletes old caches on
+      activate.
+    - Precached on install: /, /login, /signup, /icons/icon-192x192.png,
+      /icons/icon-180x180.png.
+    - Strategy: network-first. Cache is read only when the network fails,
+      falling back to the cached "/".
+    - Skipped: non-GET requests, other origins, every /api/* path (so a failed
+      API call never gets cached HTML back).
+    The same worker handles push + notification clicks; those don't use the
+    cache.
+
+
+-------------------------------------------------------------------------------
+[6] BROWSER STORAGE
+-------------------------------------------------------------------------------
+    localStorage holds PWA flags only; no API data.
+      - artistos-pwa-installed          pwa-install-prompt.tsx, profile page
+                                        hides the install prompt once installed
+      - artistos-pwa-install-dismissed  pwa-install-prompt.tsx
+                                        remembers the prompt was dismissed
+      - artistos-auth                   legacy; only removed on logout
+
+    On logout, user-menu.tsx and the profile page remove artistos-auth and call
+    sessionStorage.clear(). The in-memory SWR cache is dropped by the redirect
+    to /login.
+
+
+-------------------------------------------------------------------------------
+[7] NOT CACHED
+-------------------------------------------------------------------------------
+    - Main list pages: bookings, customers, services, inquiries and courses
+      managers fetch with api.get into component state, so every visit
+      refetches. Only exception: the 20-customer dropdown (useCustomerList).
+    - Next.js server caching: no "use cache", unstable_cache, route
+      `revalidate` export or fetch cache options; next.config.ts sets no cache
+      headers.
+    - /api/badges and /api/subscription-status respond with
+      Cache-Control: no-store.
+
+    Suggested next step: move the list managers onto SWR so going back to a
+    list page shows it instantly; the invalidation calls in [4] already keep
+    those keys fresh.
+
+
+===============================================================================
+[8] PLANNED CHANGE: REMOVE FRONTEND CACHING  (decided 2026-12-17)
+===============================================================================
+STATUS: DONE (2026-12-17), not committed yet. tsc + pnpm build pass; lint
+errors on touched files unchanged vs HEAD; pnpm test same as HEAD (1
+pre-existing failure in portfolio-upload-helpers).
+
+As built:
+    - lib/swr/config.ts: dedupingInterval 0, revalidateOnMount true,
+      keepPreviousData false.
+    - lib/swr/page-cache.tsx: PageSWRCache wraps the page content (not the
+      sidebar/topbar) in DashboardShell; new empty cache per pathname.
+    - lib/swr/cache.ts: revalidate(key | matcher) and updateCached(key, fn)
+      reach both the layout cache and the current page cache. Every former
+      `mutate` import from "swr" now uses these.
+    - public/sw.js: no install caching, no fetch handler, activate deletes
+      all caches. push / notificationclick unchanged.
+    - Layout components (badges, user menu, quick-add, subscription guard)
+      stay mounted across pages, so they keep one live copy, refreshed by
+      polling and by revalidate(); they are never re-shown stale on a mount.
+
+Why: suspected stale-data / "unusual behaviour" in the app. SWR shows the
+cached copy first and refetches in the background, and some keys are reused
+for 10-60 s, so after a change a screen can briefly (or for up to 60 s) show
+old data.
+
+Decision: keep SWR as the fetching library but turn its caching OFF, and
+remove the service worker's offline cache. Removing SWR completely (rewrite
+~20 call sites to useEffect + api.get) was rejected: ~25-30 files of churn
+for the same visible result, and it loses request de-duplication.
+
+Part A - SWR: no caching
+    File: lib/swr/config.ts
+    - dedupingInterval: 0
+    - revalidateOnMount: true  (always fetch fresh when a component mounts)
+    - keepPreviousData: false
+    - Fresh, empty cache per page: in DashboardShell, <SWRConfig> gets
+      provider: () => new Map() and key={pathname}, so moving to another page
+      never shows data left over from the previous one.
+    - Unchanged: 4xx no-retry, 3 retries on network/5xx, focus revalidation
+      off by default.
+
+    Remove per-key cache overrides:
+    - lib/hooks/use-lookups.ts: drop LOOKUP_DEDUPE_MS (60 s) on useServices
+      and useCustomerList.
+    - components/common/dashboard/user-menu.tsx: drop dedupingInterval 60000.
+    - app/(dashboard)/dashboard/page.tsx: drop dedupingInterval 2000 and
+      keepPreviousData.
+    - components/common/calendar/artist-calendar.tsx: drop keepPreviousData.
+
+    Kept on purpose (polling / live status, not caching):
+    - useBadges refreshInterval 60 s.
+    - useSubscriptionGuard refreshInterval 5 min + focus revalidation.
+    - Notifications refreshInterval 60 s.
+
+Part B - invalidation helpers
+    Problem: the global `mutate` imported from "swr" only reaches SWR's
+    default cache. With a custom per-page provider (Part A) those calls would
+    silently do nothing.
+    Fix: one shared helper in lib/swr/ that holds the current page cache's
+    mutate (set by a small bridge component inside <SWRConfig> via
+    useSWRConfig()). Point every caller at it:
+    - lib/bookings/calendar-cache.ts      invalidateCalendarBookings()
+    - lib/hooks/use-lookups.ts            invalidateServices/CustomerList/StorageInfo()
+    - lib/hooks/use-badges.ts             refreshBadges(), updateUnreadNotifications()
+    - lib/api/client.ts                   403 read-only -> subscription status
+    - direct mutate(...) calls in booking-manager, customer-manager,
+      quick-add-modals, packages, submit-booking, billing, profile,
+      portfolio/[folderUuid]
+    Cross-page invalidation is no longer needed (the next page starts with an
+    empty cache), but same-page refreshes still are (e.g. save a booking ->
+    counts + calendar on the same page update).
+
+Part C - service worker: no offline cache
+    File: public/sw.js
+    - Remove APP_SHELL and the install-time caching.
+    - Remove the fetch handler (all requests go straight to the network).
+    - activate: delete ALL caches (cleans up artistos-pwa-v3 already saved on
+      users' devices), then clients.claim().
+    - Keep: push, notificationclick, skipWaiting.
+    Registration already uses updateViaCache: "none", so the new sw.js is
+    picked up on the next load.
+
+What users will notice
+    - Never see old data first; every page shows the server's latest data.
+    - A loader on every page visit, including going back to a page just left.
+    - Calendar goes blank while a month loads (no previous month kept).
+    - Booking form dropdowns (services, customers) load each time it opens.
+    - Installed app opened with no internet shows the browser's offline
+      error instead of the cached home / login page.
+
+Costs / risks
+    - Slower feel: each Supabase round trip measured at 0.35-4 s (see
+      api-optimization-issues.txt), now paid on every visit.
+    - More API calls (one per page visit per data source) - fine at current
+      traffic.
+    - Install prompt: current Chrome / Edge no longer need a fetch handler or
+      offline support. If the prompt disappears for some users, add back an
+      empty fetch handler (no caching).
+
+Rollback: easy - restore short dedupe windows per key, or the old
+lib/swr/config.ts and sw.js from git.
+
+Docs to update after: this file ([1]-[7] describe the CURRENT state) and
+MEMORY.md (2026-11-06 SWR entry).
