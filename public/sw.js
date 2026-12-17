@@ -1,46 +1,18 @@
-const CACHE_NAME = "artistos-pwa-v3"
-const APP_SHELL = ["/", "/login", "/signup", "/icons/icon-192x192.png", "/icons/icon-180x180.png"]
+// No caching: every request goes straight to the network (there is no fetch
+// handler). This worker exists for push notifications and PWA install.
 
-self.addEventListener("install", (event) => {
-  event.waitUntil(
-    caches.open(CACHE_NAME).then(async (cache) => {
-      await Promise.all(
-        APP_SHELL.map((url) =>
-          fetch(url)
-            .then((res) => {
-              if (res.ok) return cache.put(url, res)
-            })
-            .catch(() => {})
-        )
-      )
-    })
-  )
+self.addEventListener("install", () => {
   self.skipWaiting()
 })
 
+// Delete every cache an older version of this worker created
+// (artistos-pwa-v1..v3 held an offline copy of /, /login, /signup).
 self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key))))
+      .then((keys) => Promise.all(keys.map((key) => caches.delete(key))))
       .then(() => self.clients.claim())
-  )
-})
-
-self.addEventListener("fetch", (event) => {
-  if (event.request.method !== "GET") return
-
-  const url = new URL(event.request.url)
-  // Only handle same-origin page/asset requests. API calls and third-party
-  // requests go straight to the network: the offline fallback below would
-  // otherwise answer a failed /api/* call with the cached home page HTML.
-  if (url.origin !== self.location.origin) return
-  if (url.pathname.startsWith("/api/")) return
-
-  event.respondWith(
-    fetch(event.request)
-      .then((response) => response)
-      .catch(() => caches.match(event.request).then((cached) => cached || caches.match("/")))
   )
 })
 
