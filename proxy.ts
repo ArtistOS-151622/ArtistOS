@@ -6,12 +6,10 @@ import {
   ADMIN_SESSION_COOKIE,
   ARTIST_SESSION_COOKIE,
   getAllCookieValues,
-  getArtistSession,
   getArtistSessionFromCookies,
   getLastValidArtistCookie,
   hasValidAdminCookie,
 } from "@/lib/auth/session"
-import { checkIsReadOnly } from "@/lib/auth/subscription"
 
 // List of protected routes that require a session
 const protectedPrefixes = [
@@ -146,13 +144,6 @@ export async function proxy(request: NextRequest) {
     }
   }
 
-  // Admin API backstop: every handler also calls requireAdmin(), this catches any that forget.
-  if (pathname.startsWith("/api/admin/") && pathname !== "/api/admin/login") {
-    if (!hasValidAdminCookie(cookieHeader)) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
-    }
-  }
-
   // Admin pages: every admin_session value is verified (signature + expiry), not just read.
   if (pathname.startsWith("/admin")) {
     const isAdmin = hasValidAdminCookie(cookieHeader)
@@ -203,71 +194,20 @@ export async function proxy(request: NextRequest) {
     return withStaleCookieCleared(NextResponse.next(), ARTIST_SESSION_COOKIE, cookieHeader, false)
   }
 
-  // Mutating API Check for Read-Only Mode
-  if (pathname.startsWith("/api/") && ["POST", "PUT", "PATCH", "DELETE"].includes(request.method)) {
-    const exemptApiRoutes = [
-      "/api/auth/",
-      "/api/webhooks/",
-      "/api/billing",
-      "/api/platform-subscriptions/",
-      "/api/portfolio/purchase-storage/",
-      "/api/admin/",
-      "/api/notifications/",
-      "/api/support"
-    ]
-    
-    const isExempt = exemptApiRoutes.some(r => pathname.startsWith(r))
-
-    // Proxy runs on the Node.js runtime in Next 16, so this can reuse the real
-    // session reader: it accepts a Bearer header as well as the cookie, and
-    // verifies the token signature. Reading the cookie by hand let any
-    // header-only client skip the gate entirely just by not sending one.
-    const artist = isExempt ? null : getArtistSession(request)
-
-    if (artist) {
-      const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
-      const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
-
-      if (supabaseUrl && supabaseKey) {
-        const supabase = createClient(supabaseUrl, supabaseKey, { auth: { persistSession: false } })
-        try {
-          const isReadOnly = await checkIsReadOnly(supabase, artist.id)
-          if (isReadOnly) {
-            return NextResponse.json(
-              { error: "Your account is in read-only mode. Please upgrade your subscription to make changes." },
-              { status: 403 }
-            )
-          }
-          const requestHeaders = new Headers(request.headers)
-          requestHeaders.set("x-is-read-only", "false")
-          return NextResponse.next({
-            request: {
-              headers: requestHeaders,
-            },
-          })
-        } catch (e) {
-          // Deliberately fails open. A Supabase blip should not stop paying
-          // artists from writing; the cost is that an expired subscription can
-          // slip a write through during an outage.
-          console.error("Proxy Subscription Check Error:", e)
-        }
-      }
-    }
-  }
-
   return NextResponse.next()
 }
 
 export const config = {
   matcher: [
     /*
-     * Match all request paths (including /api, for the admin and read-only guards) except:
+     * Match all request paths except:
+     * - api (served by the Express API on api.artistos.in; Next has no API routes)
      * - _next/static (static files)
      * - _next/image (image optimization files)
      * - favicon.ico, manifest.webmanifest, sw.js (PWA files)
      * - image and font files (public/icons/*, app/icon.png, etc.): static assets
      *   needn't wait on a cold or slow proxy
      */
-    "/((?!_next/static|_next/image|favicon.ico|manifest.webmanifest|sw\\.js|.*\\.(?:png|jpe?g|gif|svg|webp|avif|ico|woff2?)$).*)"
+    "/((?!api/|_next/static|_next/image|favicon.ico|manifest.webmanifest|sw\\.js|.*\\.(?:png|jpe?g|gif|svg|webp|avif|ico|woff2?)$).*)"
   ],
 }
