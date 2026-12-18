@@ -24,9 +24,9 @@ export function StudentPaymentModal({
   const [error, setError] = useState("")
 
   const numAmount = Number(amount) || 0
-  const currentPending = student.pending_fee || Math.max(0, student.total_fee - student.paid_fee)
-  const newPaid = student.paid_fee + numAmount
-  const newPending = Math.max(0, student.total_fee - newPaid)
+  const currentPending = student.pending_fee
+  const newPaid = Math.round((student.paid_fee + numAmount) * 100) / 100
+  const newPending = Math.max(0, Math.round((student.total_fee - newPaid) * 100) / 100)
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -89,7 +89,8 @@ export function StudentPaymentModal({
         label="Installment Amount Paid Now (₹)"
         icon={<DollarSign className="size-4" />}
         type="number"
-        min="1"
+        min="0.01"
+        step="0.01"
         max={currentPending}
         value={amount}
         onChange={(e) => {
@@ -163,7 +164,7 @@ export function StudentPaymentModal({
               <span>Recording...</span>
             </div>
           ) : (
-            "Record Payment"
+            numAmount === currentPending ? "Record & Download Receipt" : "Record Payment"
           )}
         </Button>
       </div>

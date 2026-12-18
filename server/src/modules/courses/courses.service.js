@@ -30,6 +30,7 @@ export async function listCourses(userId, { search }) {
       start_date,
       max_students,
       is_active,
+      inquiry_form_code,
       created_at,
       course_services (${SERVICE_FIELDS}
       ),
@@ -73,6 +74,7 @@ export async function listCourses(userId, { search }) {
       start_date: course.start_date,
       max_students: course.max_students,
       is_active: course.is_active,
+      inquiry_form_code: course.inquiry_form_code,
       created_at: course.created_at,
       services: servicesOf(course),
       students_count: studentsCount,

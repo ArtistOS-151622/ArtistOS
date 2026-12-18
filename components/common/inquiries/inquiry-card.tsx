@@ -15,6 +15,7 @@ import {
 import { useRouter } from "next/navigation"
 
 import type { Inquiry } from "@/components/common/inquiries/inquiry-types"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { Separator } from "@/components/ui/separator"
@@ -54,6 +55,13 @@ const statusConfig: Record<
     badgeStyle: "bg-purple-50 text-[#7c3aed] border-purple-200/80",
     textColor: "text-[#7c3aed]",
   },
+  enrolled: {
+    label: "Enrolled",
+    dotColor: "bg-[#7c3aed]",
+    dotPulse: "bg-purple-400",
+    badgeStyle: "bg-purple-50 text-[#7c3aed] border-purple-200/80",
+    textColor: "text-[#7c3aed]",
+  },
   cancelled: {
     label: "Cancelled",
     dotColor: "bg-rose-500",
@@ -63,7 +71,7 @@ const statusConfig: Record<
   },
 }
 
-function formatDate(value: string) {
+function formatDate(value: string | null) {
   if (!value) return ""
   return new Intl.DateTimeFormat("en-IN", {
     day: "2-digit",
@@ -72,7 +80,7 @@ function formatDate(value: string) {
   }).format(new Date(value))
 }
 
-function formatTime(timeStr?: string) {
+function formatTime(timeStr: string | null) {
   if (!timeStr) return ""
   const parts = timeStr.split(":")
   if (parts.length >= 2) {
@@ -86,7 +94,7 @@ function formatTime(timeStr?: string) {
   return timeStr
 }
 
-function calculateDuration(startTime?: string, endTime?: string) {
+function calculateDuration(startTime: string | null, endTime: string | null) {
   if (!startTime || !endTime) return ""
   const startParts = startTime.split(":")
   const endParts = endTime.split(":")
@@ -123,6 +131,8 @@ export function InquiryCard({
   const router = useRouter()
   const [showAllServices, setShowAllServices] = useState(false)
   const customer = inquiry.customer
+  const isCourse = Boolean(inquiry.course_name)
+  const address = isCourse ? customer?.address : inquiry.booking_address
   const services = inquiry.services ?? []
   const total = services.reduce(
     (sum, service) => sum + Number(service.price) * (service.quantity ?? 1),
@@ -186,7 +196,7 @@ export function InquiryCard({
           <div className="inline-flex min-w-0 items-center gap-1 rounded-md border border-slate-200/90 bg-slate-50/90 px-1.5 py-1 text-xs font-semibold text-slate-700 shadow-xs backdrop-blur-xs">
             <Calendar className="size-3 text-[#7c3aed] shrink-0" />
             <span className="truncate font-bold tracking-tight text-slate-800 sm:text-[12px]">
-              {formatDate(inquiry.booking_date)}
+              {formatDate(isCourse ? inquiry.created_at : inquiry.booking_date)}
             </span>
             {duration && (
               <span className="inline-flex shrink-0 items-center rounded-sm bg-slate-200/80 px-1 py-0.5 text-[10px] font-extrabold text-slate-700">
@@ -199,7 +209,7 @@ export function InquiryCard({
         {/* Floating Border Customer Details Box */}
         <div className="relative rounded-md border border-slate-200/90 bg-slate-50/40 p-1.5 pt-1.5 shadow-2xs transition-all hover:border-slate-300">
           <span className="absolute -top-2 left-3 bg-white px-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-            Customer Details
+            {isCourse ? "Student Details" : "Customer Details"}
           </span>
 
           <div className="flex items-center justify-between gap-3">
@@ -208,19 +218,21 @@ export function InquiryCard({
                 {customer?.customer_name ?? "Unknown Customer"}
               </h3>
               <div className="flex items-center gap-1.5 text-xs text-slate-500 mt-0.5">
-                <span className="font-medium">{formatTime(inquiry.start_time)} - {formatTime(inquiry.end_time)}</span>
+                <span className="truncate font-medium">
+                  {isCourse ? customer?.phone : `${formatTime(inquiry.start_time)} - ${formatTime(inquiry.end_time)}`}
+                </span>
               </div>
             </div>
 
             {/* Segmented Pill Action Dock (Maps, Call, WhatsApp) */}
             <div className="flex shrink-0 items-center gap-1 rounded-md border border-slate-200/90 bg-white p-1 shadow-2xs">
-              {inquiry.booking_address && (
+              {address && (
                 <a
-                  href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(inquiry.booking_address)}`}
+                  href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="flex size-8 items-center justify-center rounded-md bg-blue-50 text-blue-600 transition-all hover:bg-blue-600 hover:text-white hover:shadow-xs active:scale-95 sm:size-8.5"
-                  title={`Google Maps: ${inquiry.booking_address}`}
+                  title={`Google Maps: ${address}`}
                   onClick={(e) => e.stopPropagation()}
                 >
                   <MapPin className="size-3.5 sm:size-4" />
@@ -242,7 +254,7 @@ export function InquiryCard({
 
               {customer?.phone && (
                 <a
-                  href={`https://wa.me/${customer.phone.replace(/\D/g, "")}?text=${encodeURIComponent(`Hi ${customer?.customer_name ?? ""}, thank you for your booking inquiry!`)}`}
+                  href={`https://wa.me/${customer.phone.replace(/\D/g, "")}?text=${encodeURIComponent(`Hi ${customer.customer_name}, thank you for your ${isCourse ? "course" : "booking"} inquiry!`)}`}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="flex size-8 items-center justify-center rounded-md bg-emerald-50 text-emerald-600 transition-all hover:bg-emerald-600 hover:text-white hover:shadow-xs active:scale-95 sm:size-8.5"
@@ -258,7 +270,12 @@ export function InquiryCard({
         </div>
 
         {/* Services Section - Bullet List with Floating Border Labels */}
-        {services.length > 0 ? (
+        {isCourse ? (
+          <div className="space-y-1 rounded-md border border-slate-200/90 bg-slate-50/40 px-2.5 py-2">
+            <Badge variant="outline" className="border-purple-200 bg-purple-50 text-[#7c3aed]">Course Inquiry</Badge>
+            <p className="break-words text-sm font-bold text-slate-800">{inquiry.course?.name ?? inquiry.course_name}</p>
+          </div>
+        ) : services.length > 0 ? (
           <div className="relative rounded-md border border-slate-200/90 bg-slate-50/40 p-2.5 pt-3.5 shadow-2xs transition-all hover:border-slate-300">
             <span className="absolute -top-2 left-3 bg-white px-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
               Requested Services ({services.length})
@@ -316,16 +333,16 @@ export function InquiryCard({
       <Separator className="border-dashed border-slate-200/80" />
 
       {/* Footer Row: Total Amount & Action Buttons */}
-      <div className="flex items-center justify-between gap-3 px-4 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
         <div className="min-w-0">
           <p className="truncate text-xl font-black text-purple-600 sm:text-2xl">
-            ₹{total.toLocaleString()}
+            {isCourse ? (inquiry.course && `₹${Number(inquiry.course.fee).toLocaleString("en-IN")}`) : `₹${total.toLocaleString()}`}
           </p>
         </div>
 
         {/* Action Buttons */}
         <div
-          className="flex shrink-0 items-center gap-1.5"
+          className="ml-auto flex items-center gap-1.5"
           onClick={(e) => e.stopPropagation()}
         >
           {isNew ? (
@@ -355,7 +372,7 @@ export function InquiryCard({
                 onClick={() => onConvert(inquiry)}
                 disabled={loading || readOnly}
                 className="h-8.5 rounded-md bg-[#7c3aed] text-white hover:bg-[#6d28d9] transition-all text-xs font-bold px-3 shadow-sm shadow-purple-500/20"
-                title="Confirm and Convert to Booking"
+                title={isCourse ? "Review enrollment" : "Confirm and Convert to Booking"}
               >
                 {loading && actingAction === "convert" ? (
                   <div className="flex items-center gap-1">
@@ -365,7 +382,7 @@ export function InquiryCard({
                 ) : (
                   <>
                     <CheckCircle2 className="size-3.5 mr-1" />
-                    <span>Confirm</span>
+                    <span>{isCourse ? "Review" : "Confirm"}</span>
                   </>
                 )}
               </Button>
@@ -380,7 +397,7 @@ export function InquiryCard({
               <span>Booking #{inquiry.booking_id}</span>
               <ChevronRight className="size-3.5" />
             </Button>
-          ) : (
+          ) : inquiry.status === "enrolled" ? null : (
             <span className="text-xs font-bold text-rose-600 bg-rose-50 px-2.5 py-1 rounded-md border border-rose-100">
               Cancelled
             </span>

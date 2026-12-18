@@ -9,7 +9,7 @@ export default function InquiriesPage() {
     <>
       <PageHeader
         title="Inquiries"
-        description="Review customer form submissions, cancel weak leads, or convert ready inquiries into bookings."
+        description="Review service requests and course applications, then confirm bookings or enroll students."
       />
       <Suspense fallback={<AppLoader label="Loading inquiries" className="min-h-[52vh] rounded-[2rem] bg-white/45" />}>
         <InquiryManager />

@@ -2,9 +2,8 @@
 
 import { useState } from "react"
 import {
-  BookOpen,
-  Calendar,
   Clock,
+  Copy,
   Edit3,
   Flower2,
   GraduationCap,
@@ -12,8 +11,10 @@ import {
   Trash2,
   Users,
 } from "lucide-react"
+import { toast } from "sonner"
 
 import type { Course } from "@/components/common/courses/course-types"
+import { useGuardContext } from "@/components/common/subscription/subscription-guard-provider"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
@@ -41,6 +42,7 @@ export function CourseCard({
   onDelete,
   onAddStudent,
 }: CourseCardProps) {
+  const { isReadOnly } = useGuardContext()
   const studentsCount = course.students_count || 0
   const maxSeats = course.max_students || null
   const seatPercentage = maxSeats ? Math.min(100, Math.round((studentsCount / maxSeats) * 100)) : null
@@ -52,6 +54,15 @@ export function CourseCard({
   const hasMoreServices = allServices.length > INITIAL_LIMIT
   const displayedServices = showAllServices ? allServices : allServices.slice(0, INITIAL_LIMIT)
   const remainingCount = allServices.length - INITIAL_LIMIT
+
+  async function copyInquiryLink() {
+    try {
+      await navigator.clipboard.writeText(`${window.location.origin}/inquiry/course/${course.inquiry_form_code}`)
+      toast.success("Course inquiry link copied")
+    } catch {
+      toast.error("Unable to copy the course inquiry link.")
+    }
+  }
 
   return (
     <Card className="group relative overflow-hidden min-w-0 w-full rounded-2xl border-slate-100 bg-white shadow-md shadow-purple-950/5 transition duration-300 hover:-translate-y-0.5 hover:shadow-xl hover:shadow-purple-950/10 flex flex-col justify-between">
@@ -79,14 +90,19 @@ export function CourseCard({
                 ₹{course.fee.toLocaleString("en-IN")}
               </span>
               <DropdownMenu>
-                <DropdownMenuTrigger className="inline-flex size-7 sm:size-8 items-center justify-center rounded-full text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition outline-none shrink-0">
+                <DropdownMenuTrigger aria-label="Course actions" className="inline-flex size-7 sm:size-8 items-center justify-center rounded-full text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition outline-none shrink-0">
                   <MoreVertical className="size-4" />
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-44">
+                <DropdownMenuContent align="end" className="w-48">
+                  {!isFull && course.is_active && course.inquiry_form_code && (
+                    <DropdownMenuItem onClick={() => void copyInquiryLink()} disabled={isReadOnly} className="cursor-pointer">
+                      <Copy className="size-4 mr-2 text-purple-600" /> Copy Inquiry Link
+                    </DropdownMenuItem>
+                  )}
                   <DropdownMenuItem onClick={() => onViewDetails(course)} className="cursor-pointer">
                     <Users className="size-4 mr-2 text-purple-600" /> View Students
                   </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => onAddStudent(course)} className="cursor-pointer">
+                  <DropdownMenuItem onClick={() => onAddStudent(course)} disabled={isFull} className="cursor-pointer">
                     <GraduationCap className="size-4 mr-2 text-emerald-600" /> Enroll Student
                   </DropdownMenuItem>
                   <DropdownMenuItem onClick={() => onEdit(course)} className="cursor-pointer">
@@ -192,6 +208,7 @@ export function CourseCard({
             </Button>
             <Button
               onClick={() => onAddStudent(course)}
+              disabled={isFull}
               className="w-full h-9 sm:h-11 text-xs sm:text-sm font-semibold sm:font-bold rounded-xl sm:rounded-2xl bg-[#7c3aed] hover:bg-[#6d28d9] text-white shadow-md shadow-purple-950/10 transition-all"
             >
               + Enroll

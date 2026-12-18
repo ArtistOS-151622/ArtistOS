@@ -4,7 +4,6 @@ import { Document, Image, Page, StyleSheet, Text, View } from "@react-pdf/render
 /*
  * Booking quotation/invoice PDF. Converted from components/pdf/quotation-pdf.tsx
  * (JSX → React.createElement, alias `h`) so the server runs without a build step.
- * Keep the two in sync until the Next.js copy is deleted at cleanup.
  */
 
 const h = React.createElement;
@@ -215,29 +214,15 @@ const styles = StyleSheet.create({
     objectFit: "contain",
   },
 });
-export const QuotationPDF = ({ booking, artist, calculations, artistosLogoUrl }) => {
-  const { subTotal, discount, grandTotal, totalPaid } = calculations;
-  const formatDate = (dateStr) => {
-    return new Date(dateStr).toLocaleDateString("en-IN", {
-      day: "numeric",
-      month: "short",
-      year: "numeric",
-    });
-  };
-  const formatCurrency = (amount) => {
-    return "Rs. " + amount.toLocaleString("en-IN");
-  };
-  // Combine services and charges for table iteration
-  const allItems = [
-    ...(booking.services || []).map((s) => ({ ...s, isAddon: false })),
-    ...(booking.additional_charges || []).map((c) => ({
-      service_name: c.charge_name,
-      quantity: c.quantity,
-      price: c.rate,
-      isAddon: true
-    }))
-  ];
-  return (h(Document, null,
+const formatDate = (dateStr) => new Date(dateStr).toLocaleDateString("en-IN", {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+});
+const formatCurrency = (amount) => "Rs. " + amount.toLocaleString("en-IN");
+
+export const InvoicePDF = ({ title, artist, artistosLogoUrl, billTo, details, items, totals, total, footer }) =>
+  h(Document, null,
     h(Page, { size: "A4", style: styles.page },
       h(View, { style: styles.topBanner },
         h(View, { style: styles.logoBox }, artist.studio_logo_url ? (h(Image, { src: artist.studio_logo_url, style: styles.logoImage })) : (h(Text, { style: styles.logoFallbackText }, artist.artist_name?.substring(0, 2).toUpperCase() || "AS"))),
@@ -246,54 +231,67 @@ export const QuotationPDF = ({ booking, artist, calculations, artistosLogoUrl })
           artist.phone && h(Text, { style: [styles.studioText, { fontSize: 13 }] }, artist.phone),
           artist.address && (h(Text, { style: [styles.studioText, { textAlign: "right", lineHeight: 1.4 }] }, artist.address)))),
       h(View, { style: styles.titleContainer },
-        h(Text, { style: styles.invoiceTitle }, "INVOICE")),
+        h(Text, { style: styles.invoiceTitle }, title)),
       h(View, { style: styles.infoBlocksContainer },
         h(View, { style: styles.infoBlock },
           h(Text, { style: styles.infoBlockTitle }, "BILL TO"),
-          h(Text, { style: styles.infoBlockTextBold }, booking.customer.customer_name),
-          h(Text, { style: styles.infoBlockText }, booking.customer.phone),
-          h(Text, { style: styles.infoBlockText }, booking.booking_address)),
+          h(Text, { style: styles.infoBlockTextBold }, billTo.name),
+          h(Text, { style: styles.infoBlockText }, billTo.phone),
+          h(Text, { style: styles.infoBlockText }, billTo.address)),
         h(View, { style: styles.infoBlock },
-          h(Text, { style: styles.infoBlockTitle }, "BOOKING"),
-          h(Text, { style: styles.infoBlockText },
-            "Date: ",
-            formatDate(booking.booking_date)),
-          h(Text, { style: styles.infoBlockText },
-            "Timing: ",
-            booking.start_time.substring(0, 5),
-            " - ",
-            booking.end_time.substring(0, 5)))),
+          h(Text, { style: styles.infoBlockTitle }, details.title),
+          details.lines.map((line) => h(Text, { key: line, style: styles.infoBlockText }, line)))),
       h(View, { style: styles.tableContainer },
         h(View, { style: styles.tableHeader },
-          h(Text, { style: [styles.col1, styles.tableHeaderCell] }, "SERVICE"),
+          h(Text, { style: [styles.col1, styles.tableHeaderCell] }, details.itemLabel),
           h(Text, { style: [styles.col2, styles.tableHeaderCell] }, "QTY"),
           h(Text, { style: [styles.col3, styles.tableHeaderCell] }, "RATE"),
           h(Text, { style: [styles.col4, styles.tableHeaderCell] }, "AMOUNT")),
-        allItems.map((item, index) => (h(View, { style: [styles.tableRow, index % 2 === 1 ? styles.tableRowStripe : {}], key: index },
-          h(Text, { style: styles.col1 }, item.service_name),
+        items.map((item, index) => h(View, { style: [styles.tableRow, index % 2 === 1 ? styles.tableRowStripe : {}], key: index },
+          h(Text, { style: styles.col1 }, item.name),
           h(Text, { style: styles.col2 }, item.quantity),
           h(Text, { style: styles.col3 }, formatCurrency(item.price)),
-          h(Text, { style: styles.col4 }, formatCurrency(item.price * item.quantity)))))),
+          h(Text, { style: styles.col4 }, formatCurrency(item.price * item.quantity))))),
       h(View, { style: styles.totalsContainer },
         h(View, { style: styles.totalsWrapper },
-          h(View, { style: styles.totalRow },
-            h(Text, { style: styles.totalText }, "Gross Total"),
-            h(Text, { style: styles.totalValue }, formatCurrency(subTotal))),
-          h(View, { style: styles.totalRow },
-            h(Text, { style: styles.deductionText }, "Advance Payment"),
-            h(Text, { style: styles.deductionValue },
-              "-",
-              formatCurrency(totalPaid))),
-          h(View, { style: styles.totalRow },
-            h(Text, { style: styles.deductionText }, "Discount"),
-            h(Text, { style: styles.deductionValue },
-              "-",
-              formatCurrency(discount))),
+          totals.map(({ label, amount, deduct }) => h(View, { key: label, style: styles.totalRow },
+            h(Text, { style: deduct ? styles.deductionText : styles.totalText }, label),
+            h(Text, { style: deduct ? styles.deductionValue : styles.totalValue }, deduct ? "-" : "", formatCurrency(amount)))),
           h(View, { style: styles.grandTotalBox },
-            h(Text, { style: styles.grandTotalText }, "Grand Total"),
-            h(Text, { style: styles.grandTotalText }, formatCurrency(grandTotal))))),
-      h(View, { style: styles.footer },
-        h(Text, { style: styles.footerText }, "Terms: Advance payment is non-refundable \u2022 Balance due on day of service \u2022 Rescheduling needs 24 hrs notice.")),
-      artistosLogoUrl && (h(View, { style: styles.watermarkContainer },
-        h(Image, { src: artistosLogoUrl, style: styles.watermarkImage }))))));
-};
+            h(Text, { style: styles.grandTotalText }, total.label),
+            h(Text, { style: styles.grandTotalText }, formatCurrency(total.amount))))),
+      footer && h(View, { style: styles.footer },
+        h(Text, { style: styles.footerText }, footer)),
+      artistosLogoUrl && h(View, { style: styles.watermarkContainer },
+        h(Image, { src: artistosLogoUrl, style: styles.watermarkImage }))));
+
+export const QuotationPDF = ({ booking, artist, calculations, artistosLogoUrl }) =>
+  InvoicePDF({
+    title: "INVOICE",
+    artist,
+    artistosLogoUrl,
+    billTo: {
+      name: booking.customer.customer_name,
+      phone: booking.customer.phone,
+      address: booking.booking_address,
+    },
+    details: {
+      title: "BOOKING",
+      itemLabel: "SERVICE",
+      lines: [
+        `Date: ${formatDate(booking.booking_date)}`,
+        `Timing: ${booking.start_time.substring(0, 5)} - ${booking.end_time.substring(0, 5)}`,
+      ],
+    },
+    items: [
+      ...(booking.services || []).map((service) => ({ name: service.service_name, quantity: service.quantity, price: service.price })),
+      ...(booking.additional_charges || []).map((charge) => ({ name: charge.charge_name, quantity: charge.quantity, price: charge.rate })),
+    ],
+    totals: [
+      { label: "Gross Total", amount: calculations.subTotal },
+      { label: "Advance Payment", amount: calculations.totalPaid, deduct: true },
+      { label: "Discount", amount: calculations.discount, deduct: true },
+    ],
+    total: { label: "Grand Total", amount: calculations.grandTotal },
+    footer: "Terms: Advance payment is non-refundable • Balance due on day of service • Rescheduling needs 24 hrs notice.",
+  });

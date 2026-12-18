@@ -12,6 +12,7 @@ create table if not exists public.courses (
   start_date date,
   max_students integer check (max_students is null or max_students > 0),
   is_active boolean not null default true,
+  inquiry_form_code uuid not null default gen_random_uuid() unique,
   created_at timestamp with time zone default timezone('utc'::text, now()) not null,
   updated_at timestamp with time zone default timezone('utc'::text, now()) not null
 );
@@ -50,6 +51,17 @@ create table if not exists public.course_students (
 create index if not exists course_students_user_id_idx on public.course_students(user_id);
 create index if not exists course_students_course_id_idx on public.course_students(course_id);
 create index if not exists course_students_status_idx on public.course_students(status);
+
+-- These tables are created before courses and students in the migration order.
+alter table public.portfolio_folders
+  add constraint portfolio_folders_course_id_fkey
+    foreign key (course_id) references public.courses(id) on delete set null;
+
+alter table public.inquiries
+  add constraint inquiries_course_id_fkey
+    foreign key (course_id) references public.courses(id) on delete set null,
+  add constraint inquiries_student_id_fkey
+    foreign key (student_id) references public.course_students(id) on delete set null;
 
 -- Enable RLS
 alter table public.courses enable row level security;
@@ -105,3 +117,125 @@ drop trigger if exists course_students_set_updated_at on public.course_students;
 create trigger course_students_set_updated_at
 before update on public.course_students
 for each row execute function public.set_updated_at();
+
+create function public.check_course_seats(p_course_id bigint, p_max_students integer)
+returns void language plpgsql set search_path = '' as $$
+begin
+  if p_max_students is not null and (
+    select count(*) from public.course_students
+    where course_id = p_course_id and status <> 'cancelled'
+  ) >= p_max_students then
+    raise sqlstate 'PT409' using message = 'This course is currently full.', detail = 'COURSE_FULL';
+  end if;
+end;
+$$;
+
+-- All writes that add a seat take the course lock, including manual enrollments
+-- and student edits. Capacity decisions then serialize with confirmation and applications.
+create function public.check_student_course_capacity()
+returns trigger language plpgsql set search_path = '' as $$
+declare
+  seat_limit integer;
+begin
+  if new.status = 'cancelled' then
+    return new;
+  end if;
+  if tg_op = 'UPDATE' then
+    if old.course_id = new.course_id and old.status <> 'cancelled' and old.user_id = new.user_id then
+      return new;
+    end if;
+  end if;
+
+  select max_students into seat_limit from public.courses
+    where id = new.course_id and user_id = new.user_id for update;
+  if not found then
+    raise sqlstate 'PT404' using message = 'Selected course not found.';
+  end if;
+  perform public.check_course_seats(new.course_id, seat_limit);
+  return new;
+end;
+$$;
+
+create trigger check_student_course_capacity
+before insert or update of course_id, status, user_id on public.course_students
+for each row execute function public.check_student_course_capacity();
+
+create function public.submit_course_inquiry(p_code uuid, p_applicant jsonb, p_message text)
+returns bigint language plpgsql set search_path = '' as $$
+declare
+  course public.courses;
+  saved_id bigint;
+begin
+  select * into course from public.courses where inquiry_form_code = p_code for update;
+  if not found then
+    raise sqlstate 'PT404' using message = 'Course inquiry link not found.';
+  end if;
+  if not course.is_active then
+    raise sqlstate 'PT403' using message = 'This course is not accepting inquiries right now.', detail = 'COURSE_CLOSED';
+  end if;
+  perform public.check_course_seats(course.id, course.max_students);
+
+  insert into public.inquiries (user_id, course_id, course_name, applicant, additional_request)
+    values (course.user_id, course.id, course.name, p_applicant, p_message)
+    returning id into saved_id;
+  return saved_id;
+exception when unique_violation then
+  raise sqlstate 'PT409' using message = 'You already have a pending inquiry for this course.';
+end;
+$$;
+
+create function public.enroll_course_inquiry(
+  p_user_id bigint, p_inquiry_id bigint, p_date date, p_total_fee numeric, p_paid_fee numeric
+)
+returns void language plpgsql set search_path = '' as $$
+declare
+  inquiry public.inquiries;
+  course public.courses;
+  enrolled_id bigint;
+begin
+  select * into inquiry from public.inquiries
+    where id = p_inquiry_id and user_id = p_user_id and course_name is not null;
+  if not found then
+    raise sqlstate 'PT404' using message = 'Course inquiry not found.';
+  end if;
+  if inquiry.status = 'enrolled' then
+    return;
+  end if;
+
+  select * into course from public.courses
+    where id = inquiry.course_id and user_id = p_user_id for update;
+  if not found then
+    raise sqlstate 'PT409' using message = 'This course is no longer available.', detail = 'COURSE_CLOSED';
+  end if;
+
+  select * into inquiry from public.inquiries
+    where id = p_inquiry_id and user_id = p_user_id for update;
+  if not found then
+    raise sqlstate 'PT404' using message = 'Course inquiry not found.';
+  end if;
+  if inquiry.status = 'enrolled' then
+    return;
+  end if;
+  if inquiry.status <> 'new' then
+    raise sqlstate 'PT409' using message = 'Only pending inquiries can be enrolled.';
+  end if;
+  if not course.is_active then
+    raise sqlstate 'PT409' using message = 'This course is inactive.', detail = 'COURSE_CLOSED';
+  end if;
+
+  insert into public.course_students (
+    user_id, course_id, name, phone, address, email, total_fee, paid_fee, enrollment_date, notes
+  ) values (
+    p_user_id, course.id, inquiry.applicant->>'customer_name', inquiry.applicant->>'phone',
+    inquiry.applicant->>'address', inquiry.applicant->>'email', p_total_fee, p_paid_fee, p_date,
+    inquiry.additional_request
+  ) returning id into enrolled_id;
+
+  update public.inquiries set status = 'enrolled', student_id = enrolled_id where id = inquiry.id;
+end;
+$$;
+
+revoke execute on function public.submit_course_inquiry(uuid, jsonb, text),
+  public.enroll_course_inquiry(bigint, bigint, date, numeric, numeric) from public, anon, authenticated;
+grant execute on function public.submit_course_inquiry(uuid, jsonb, text),
+  public.enroll_course_inquiry(bigint, bigint, date, numeric, numeric) to service_role;

@@ -7,6 +7,7 @@ export const studentsRouter = Router()
 
 studentsRouter.get("/", controller.list)
 studentsRouter.post("/", controller.create)
+studentsRouter.get("/:id/receipt", controller.downloadReceipt)
 studentsRouter.get("/:id", controller.get)
 studentsRouter.patch("/:id", controller.update)
 studentsRouter.delete("/:id", controller.remove)

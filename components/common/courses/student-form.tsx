@@ -18,6 +18,7 @@ import type {
 import { Button } from "@/components/ui/button"
 import { DatePicker } from "@/components/common/shared/date-picker"
 import { FloatingDropdown } from "@/components/common/shared/floating-dropdown"
+import { InternationalPhoneInput } from "@/components/common/shared/international-phone-input"
 import {
   FloatingInput,
   FloatingPhoneInput,
@@ -54,6 +55,7 @@ export function StudentForm({
 
   const [name, setName] = useState(initialData?.name || "")
   const [phone, setPhone] = useState(initialData?.phone || "")
+  const internationalPhone = Boolean(initialData?.phone.trim().startsWith("+"))
   const [address, setAddress] = useState(initialData?.address || "")
   const [email, setEmail] = useState(initialData?.email || "")
   const [totalFee, setTotalFee] = useState<string>(() => {
@@ -89,6 +91,11 @@ export function StudentForm({
 
   const selectedCourseObj = courses.find((c) => String(c.id) === courseId)
 
+  function updatePhone(value: string) {
+    setPhone(value)
+    if (errors.phone) setErrors((prev) => ({ ...prev, phone: "" }))
+  }
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     const newErrors: Record<string, string> = {}
@@ -96,7 +103,11 @@ export function StudentForm({
     if (!courseId) newErrors.course_id = "Please select a course."
     if (!name.trim()) newErrors.name = "Student name is required."
     if (!phone.trim()) newErrors.phone = "Phone number is required."
-    if (phone.replace(/\D/g, "").length < 10) newErrors.phone = "Please enter a valid 10-digit phone number."
+    else if (internationalPhone && !/^\+[1-9]\d{7,14}$/.test(phone.trim())) {
+      newErrors.phone = "Enter a valid phone number including the country code."
+    } else if (!internationalPhone && phone.replace(/\D/g, "").length < 10) {
+      newErrors.phone = "Please enter a valid 10-digit phone number."
+    }
     if (!address.trim()) newErrors.address = "Address is required."
 
     const numTotal = Number(totalFee)
@@ -131,8 +142,8 @@ export function StudentForm({
         certificate_issued: certificateIssued,
         notes: notes.trim(),
       })
-    } catch (err: any) {
-      setErrors({ form: err?.message || "Failed to save student." })
+    } catch (err) {
+      setErrors({ form: err instanceof Error ? err.message : "Failed to save student." })
     }
   }
 
@@ -184,17 +195,26 @@ export function StudentForm({
 
       {/* Phone & Email */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <FloatingPhoneInput
-          id="student_phone"
-          label="Phone Number"
-          value={phone}
-          onChange={(e) => {
-            setPhone(e.target.value)
-            if (errors.phone) setErrors((prev) => ({ ...prev, phone: "" }))
-          }}
-          error={errors.phone}
-          disabled={loading}
-        />
+        {internationalPhone ? (
+          <InternationalPhoneInput
+            id="student_phone"
+            label="Phone Number"
+            value={phone}
+            onChange={updatePhone}
+            error={errors.phone}
+            disabled={loading}
+            required
+          />
+        ) : (
+          <FloatingPhoneInput
+            id="student_phone"
+            label="Phone Number"
+            value={phone}
+            onChange={(e) => updatePhone(e.target.value)}
+            error={errors.phone}
+            disabled={loading}
+          />
+        )}
 
         <FloatingInput
           id="student_email"
@@ -204,6 +224,7 @@ export function StudentForm({
           value={email}
           onChange={(e) => setEmail(e.target.value)}
           disabled={loading}
+          containerClassName={internationalPhone ? "sm:pt-5" : undefined}
         />
       </div>
 
@@ -292,7 +313,7 @@ export function StudentForm({
         >
           <DropdownMenuRadioGroup
             value={status}
-            onValueChange={(val) => setStatus(val as any)}
+            onValueChange={(val) => setStatus(val as StudentFormValues["status"])}
           >
             <DropdownMenuRadioItem
               value="enrolled"

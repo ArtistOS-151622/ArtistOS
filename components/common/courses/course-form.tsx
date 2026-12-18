@@ -68,6 +68,7 @@ export function CourseForm({
   const [selectedServiceIds, setSelectedServiceIds] = useState<number[]>(
     initialData?.services?.map((s) => s.id) || []
   )
+  const needsService = !initialData && selectedServiceIds.length === 0
   const [errors, setErrors] = useState<Record<string, string>>({})
 
   // 3-Slot Course Images state
@@ -179,6 +180,7 @@ export function CourseForm({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (needsService) return
     const newErrors: Record<string, string> = {}
 
     if (!name.trim()) newErrors.name = "Course name is required."
@@ -491,6 +493,14 @@ export function CourseForm({
         </div>
       )}
 
+      {needsService && (
+        <p className="text-xs text-slate-600">
+          {availableServices.length > 0
+            ? "Select at least one service to create this course."
+            : "Add a service on the Services page before creating a course."}
+        </p>
+      )}
+
       {/* Description / Syllabus */}
       <FloatingTextarea
         id="course_description"
@@ -537,7 +547,7 @@ export function CourseForm({
         </Button>
         <Button
           type="submit"
-          disabled={loading || isQuotaExceeded}
+          disabled={loading || isQuotaExceeded || needsService}
           className="rounded-xl bg-[#7c3aed] hover:bg-[#6d28d9] text-white shadow-md shadow-purple-950/10 min-w-28 font-bold"
         >
           {loading ? (

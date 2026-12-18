@@ -1,4 +1,5 @@
 import * as studentsService from "#src/modules/courses/students/students.service.js"
+import { renderStudentReceipt } from "#src/modules/courses/students/student-receipt.js"
 import { badRequest } from "#src/utils/api-error.js"
 import { bodyOf, parsePositiveId, queryParam } from "#src/utils/request.js"
 
@@ -21,6 +22,11 @@ export async function list(req, res) {
 
 export async function get(req, res) {
   res.json(await studentsService.getStudent(req.artist.id, studentId(req)))
+}
+
+export async function downloadReceipt(req, res) {
+  const { buffer, filename } = await renderStudentReceipt(req.artist.id, studentId(req))
+  res.set("Cache-Control", "private, no-store").attachment(filename).send(buffer)
 }
 
 export async function create(req, res) {

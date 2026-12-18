@@ -1,4 +1,4 @@
-import { createDbClient } from "#src/integrations/supabase.js"
+import { createAdminClient, createDbClient } from "#src/integrations/supabase.js"
 import { ensureInquiryFormLink } from "#src/modules/inquiries/form-link.js"
 import { validateInquiry } from "#src/modules/inquiries/inquiries.validation.js"
 import {
@@ -22,22 +22,21 @@ const log = logger.child({ module: "inquiries" })
 
 // --- artist-facing ---------------------------------------------------------------------
 
-/** → { inquiries, hasMore }. Search matches customer name/phone/email. */
-export async function listInquiries(userId, { search, status, page }) {
-  const supabase = createDbClient()
+export async function listInquiries(userId, { search, status, type, page }) {
+  const supabase = createAdminClient()
   const from = (page - 1) * PAGE_SIZE
 
   let customerIds = []
+  const pattern = `"%${search.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}%"`
   if (search) {
     const { data, error } = await supabase
       .from("customers")
       .select("id")
       .eq("user_id", userId)
-      .or(`customer_name.ilike.%${search}%,phone.ilike.%${search}%,email.ilike.%${search}%`)
+      .or(`customer_name.ilike.${pattern},phone.ilike.${pattern},email.ilike.${pattern}`)
     if (error) throw badRequest(error.message)
 
     customerIds = data?.map((c) => c.id) ?? []
-    if (customerIds.length === 0) return { inquiries: [], hasMore: false }
   }
 
   let query = supabase
@@ -45,8 +44,20 @@ export async function listInquiries(userId, { search, status, page }) {
     .select(INQUIRY_SELECT_FIELDS, { count: "exact" })
     .eq("user_id", userId)
     .order("created_at", { ascending: false })
+    .order("id", { ascending: false })
   if (status !== "all") query = query.eq("status", status)
-  if (search) query = query.in("customer_id", customerIds)
+  if (type === "course") query = query.not("course_name", "is", null)
+  if (type === "service") query = query.is("course_name", null)
+  if (search) {
+    const matches = [
+      `applicant->>customer_name.ilike.${pattern}`,
+      `applicant->>phone.ilike.${pattern}`,
+      `applicant->>email.ilike.${pattern}`,
+      `course_name.ilike.${pattern}`,
+    ]
+    if (customerIds.length) matches.push(`customer_id.in.(${customerIds.join(",")})`)
+    query = query.or(matches.join(","))
+  }
 
   const { data, count, error } = await query.range(from, from + PAGE_SIZE - 1)
   if (error) throw badRequest(error.message)
@@ -56,12 +67,12 @@ export async function listInquiries(userId, { search, status, page }) {
 
 /** New (unhandled) inquiries count. → { pending } */
 export async function countPending(userId) {
-  const { count, error } = await createDbClient()
+  const { count, error } = await createAdminClient()
     .from("inquiries")
     .select("id", { count: "exact", head: true })
     .eq("user_id", userId)
     .eq("status", "new")
-  if (error) throw badRequest(error.message)
+  if (error) throw new ApiError(500, "Unable to count pending inquiries.", { cause: error })
   return { pending: count ?? 0 }
 }
 
@@ -108,7 +119,7 @@ export async function convertInquiry(userId, inquiryId) {
 }
 
 export async function cancelInquiry(userId, inquiryId) {
-  const supabase = createDbClient()
+  const supabase = createAdminClient()
   await assertWritable(supabase, userId, "Your subscription has expired. Please upgrade to update inquiries.")
 
   const { data: existing, error: existingError } = await supabase
@@ -120,15 +131,18 @@ export async function cancelInquiry(userId, inquiryId) {
   if (existingError) throw badRequest(existingError.message)
   if (!existing) throw notFound("Inquiry not found.")
   if (existing.status === "booked") throw badRequest("Booked inquiries cannot be cancelled.")
+  if (existing.status === "enrolled") throw badRequest("Enrolled inquiries cannot be cancelled.")
 
   const { data, error } = await supabase
     .from("inquiries")
     .update({ status: "cancelled" })
     .eq("id", inquiryId)
     .eq("user_id", userId)
+    .in("status", ["new", "cancelled"])
     .select(INQUIRY_SELECT_FIELDS)
-    .single()
+    .maybeSingle()
   if (error) throw badRequest(error.message)
+  if (!data) throw conflict("This inquiry has already been confirmed.")
   return { inquiry: formatInquiry(data) }
 }
 

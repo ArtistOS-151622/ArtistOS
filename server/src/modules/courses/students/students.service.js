@@ -1,7 +1,7 @@
 import { createDbClient } from "#src/integrations/supabase.js"
 import { STUDENT_STATUSES, validateStudent, validateStudentUpdate } from "#src/modules/courses/students/students.validation.js"
 import { assertWritable } from "#src/shared/subscription/read-only.js"
-import { badRequest, notFound } from "#src/utils/api-error.js"
+import { badRequest, conflict, notFound } from "#src/utils/api-error.js"
 
 const COURSE_FIELDS = `
   course:courses (
@@ -17,7 +17,7 @@ export function withFeeSummary(student) {
   const total = Number(student.total_fee) || 0
   const paid = Number(student.paid_fee) || 0
   const payment_status = paid <= 0 ? "unpaid" : paid < total ? "partial" : "full_paid"
-  return { ...student, total_fee: total, paid_fee: paid, pending_fee: Math.max(0, total - paid), payment_status }
+  return { ...student, total_fee: total, paid_fee: paid, pending_fee: Math.max(0, Math.round((total - paid) * 100) / 100), payment_status }
 }
 
 /** filters: { courseId, status, paymentStatus, search }. payment_status is filtered in memory. */
@@ -90,7 +90,7 @@ export async function enrollStudent(userId, body) {
     .select(`*,${COURSE_FIELDS}`)
     .single()
   if (error) throw badRequest(error.message)
-  return { student }
+  return { student: withFeeSummary(student) }
 }
 
 export async function updateStudent(userId, id, body) {
@@ -112,21 +112,26 @@ export async function updateStudent(userId, id, body) {
   const effectiveTotal = "total_fee" in data ? data.total_fee : Number(current.total_fee)
   if (addPayment !== undefined) {
     // An installment wins over a direct paid_fee in the same request.
-    const newPaid = Number(current.paid_fee || 0) + addPayment
+    const paymentInPaise = Math.round(addPayment * 100)
+    if (paymentInPaise < 1) throw badRequest("Additional payment must be at least ₹0.01.")
+    const newPaid = (Math.round(Number(current.paid_fee || 0) * 100) + paymentInPaise) / 100
     if (newPaid > effectiveTotal) throw badRequest(`Total paid (${newPaid}) cannot exceed total fee (${effectiveTotal}).`)
     data.paid_fee = newPaid
   } else if ("paid_fee" in data && data.paid_fee > effectiveTotal) {
     throw badRequest(`Total paid (${data.paid_fee}) cannot exceed total fee (${effectiveTotal}).`)
   }
 
-  const { data: updated, error } = await supabase
+  let update = supabase
     .from("course_students")
     .update(data)
     .eq("id", id)
     .eq("user_id", userId)
-    .select(`*,${COURSE_FIELDS}`)
-    .single()
+  if ("total_fee" in data || "paid_fee" in data) {
+    update = update.eq("total_fee", current.total_fee).eq("paid_fee", current.paid_fee)
+  }
+  const { data: updated, error } = await update.select(`*,${COURSE_FIELDS}`).maybeSingle()
   if (error) throw badRequest(error.message)
+  if (!updated) throw conflict("The student fees changed. Refresh before recording another payment.")
   return { student: withFeeSummary(updated) }
 }
 

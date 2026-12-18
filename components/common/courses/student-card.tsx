@@ -2,19 +2,18 @@
 
 import {
   CreditCard,
+  Download,
   Edit3,
   GraduationCap,
   Mail,
   MapPin,
-  MessageCircle,
   MoreVertical,
   Phone,
   PhoneCall,
-  Receipt,
   Trash2,
 } from "lucide-react"
 
-import type { CourseStudent } from "@/components/common/courses/course-types"
+import { studentPhoneNumber, type CourseStudent } from "@/components/common/courses/course-types"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
@@ -29,7 +28,8 @@ import { Progress } from "@/components/ui/progress"
 
 type StudentCardProps = {
   student: CourseStudent
-  studioName?: string
+  receiptDownloading: boolean
+  onDownloadReceipt: (student: CourseStudent) => void
   onEdit: (student: CourseStudent) => void
   onDelete: (student: CourseStudent) => void
   onAddPayment: (student: CourseStudent) => void
@@ -37,7 +37,8 @@ type StudentCardProps = {
 
 export function StudentCard({
   student,
-  studioName = "Our Academy",
+  receiptDownloading,
+  onDownloadReceipt,
   onEdit,
   onDelete,
   onAddPayment,
@@ -50,38 +51,12 @@ export function StudentCard({
       .toUpperCase()
       .slice(0, 2) || "ST"
 
-  const cleanPhone = student.phone.replace(/[^0-9]/g, "")
+  const phone = studentPhoneNumber(student.phone)
+  const canDownloadReceipt = student.payment_status === "full_paid"
   const paidPercent =
     student.total_fee > 0
       ? Math.min(100, Math.round((student.paid_fee / student.total_fee) * 100))
       : 100
-
-  // WhatsApp Admission Message Generator
-  const sendWhatsAppReceipt = () => {
-    const dueText =
-      student.pending_fee > 0
-        ? `⏳ *Pending Balance Due:* ₹${student.pending_fee.toLocaleString("en-IN")}`
-        : `✅ *Fee Status:* Fully Paid`
-
-    const message = `🎓 *ADMISSION CONFIRMATION & FEE RECEIPT*
-
-Dear *${student.name}*,
-Your admission for *${student.course?.name || "Professional Course"}* at *${studioName}* is confirmed!
-
-━━━━━━━━━━━━━━━━━━━
-🗓 *Duration:* ${student.course?.duration || "N/A"}
-⏰ *Timing:* ${student.course?.batch_timing || "Regular Batch"}
-💰 *Total Course Fee:* ₹${student.total_fee.toLocaleString("en-IN")}
-💳 *Fee Paid:* ₹${student.paid_fee.toLocaleString("en-IN")}
-${dueText}
-━━━━━━━━━━━━━━━━━━━
-📍 *Location:* ${student.address || "Studio"}
-
-We are excited to have you in class! See you soon. ✨`
-
-    const url = `https://wa.me/91${cleanPhone}?text=${encodeURIComponent(message)}`
-    window.open(url, "_blank")
-  }
 
   const getStatusBadge = (status: string) => {
     switch (status) {
@@ -125,9 +100,11 @@ We are excited to have you in class! See you soon. ✨`
                 <MoreVertical className="size-4" />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-48">
-                <DropdownMenuItem onClick={sendWhatsAppReceipt} className="cursor-pointer">
-                  <MessageCircle className="size-4 mr-2 text-emerald-600" /> Send WhatsApp Slip
-                </DropdownMenuItem>
+                {canDownloadReceipt && (
+                  <DropdownMenuItem onClick={() => onDownloadReceipt(student)} disabled={receiptDownloading} className="cursor-pointer">
+                    <Download className="size-4 mr-2 text-emerald-600" /> Download Receipt
+                  </DropdownMenuItem>
+                )}
                 <DropdownMenuItem onClick={() => onAddPayment(student)} className="cursor-pointer">
                   <CreditCard className="size-4 mr-2 text-blue-600" /> Add Payment
                 </DropdownMenuItem>
@@ -147,24 +124,28 @@ We are excited to have you in class! See you soon. ✨`
             <div className="flex items-center justify-between">
               <span className="flex items-center gap-1.5 sm:gap-2 font-medium">
                 <Phone className="size-3.5 sm:size-4 text-slate-400 shrink-0" />
-                +91 {student.phone}
+                {phone}
               </span>
               <div className="flex items-center gap-1">
                 <a
-                  href={`tel:${student.phone}`}
+                  href={`tel:${phone}`}
                   className="p-1 sm:p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-slate-800 transition"
                   title="Call Student"
                 >
                   <PhoneCall className="size-3.5 sm:size-4" />
                 </a>
-                <button
-                  type="button"
-                  onClick={sendWhatsAppReceipt}
-                  className="p-1 sm:p-1.5 rounded-lg hover:bg-emerald-50 text-emerald-600 transition"
-                  title="WhatsApp Admission Slip"
-                >
-                  <MessageCircle className="size-3.5 sm:size-4" />
-                </button>
+                {canDownloadReceipt && (
+                  <button
+                    type="button"
+                    onClick={() => onDownloadReceipt(student)}
+                    className="p-1 sm:p-1.5 rounded-lg hover:bg-emerald-50 text-emerald-600 transition disabled:opacity-50"
+                    disabled={receiptDownloading}
+                    aria-label="Download receipt"
+                    title="Download receipt"
+                  >
+                    <Download className="size-3.5 sm:size-4" />
+                  </button>
+                )}
               </div>
             </div>
 
@@ -220,7 +201,7 @@ We are excited to have you in class! See you soon. ✨`
         </div>
 
         {/* Footer Actions */}
-        <div className="pt-2 border-t border-slate-100 grid grid-cols-2 gap-2 sm:gap-2.5">
+        <div className={`grid gap-2 border-t border-slate-100 pt-2 sm:gap-2.5 ${canDownloadReceipt ? "grid-cols-2" : "grid-cols-1"}`}>
           {student.pending_fee > 0 ? (
             <Button
               variant="outline"
@@ -239,13 +220,16 @@ We are excited to have you in class! See you soon. ✨`
             </Button>
           )}
 
-          <Button
-            onClick={sendWhatsAppReceipt}
-            className="w-full h-9 sm:h-11 text-xs sm:text-sm font-semibold sm:font-bold rounded-xl sm:rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white shadow-md shadow-emerald-950/10 flex items-center justify-center gap-1.5 transition-all"
-          >
-            <MessageCircle className="size-3.5 sm:size-4" />
-            WhatsApp Slip
-          </Button>
+          {canDownloadReceipt && (
+            <Button
+              onClick={() => onDownloadReceipt(student)}
+              disabled={receiptDownloading}
+              className="w-full h-9 sm:h-11 text-xs sm:text-sm font-semibold sm:font-bold rounded-xl sm:rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white shadow-md shadow-emerald-950/10 flex items-center justify-center gap-1.5 transition-all"
+            >
+              <Download className="size-3.5 sm:size-4" />
+              Download Receipt
+            </Button>
+          )}
         </div>
       </CardContent>
     </Card>

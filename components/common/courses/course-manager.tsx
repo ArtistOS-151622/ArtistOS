@@ -28,6 +28,7 @@ import {
 import { CourseCard } from "@/components/common/courses/course-card"
 import { CourseForm } from "@/components/common/courses/course-form"
 import { CourseDetailDrawer } from "@/components/common/courses/course-detail-drawer"
+import { downloadCourseReceipt } from "@/components/common/courses/download-course-receipt"
 import { StudentCard } from "@/components/common/courses/student-card"
 import { StudentForm } from "@/components/common/courses/student-form"
 import { StudentPaymentModal } from "@/components/common/courses/student-payment-modal"
@@ -79,6 +80,7 @@ export function CourseManager() {
 
   const [loading, setLoading] = useState(true)
   const [formLoading, setFormLoading] = useState(false)
+  const [receiptDownloading, setReceiptDownloading] = useState(false)
   const [uploadProgress, setUploadProgress] = useState<UploadProgressState | null>(null)
   const [error, setError] = useState("")
 
@@ -253,18 +255,33 @@ export function CourseManager() {
         total_fee: Number(values.total_fee),
         paid_fee: Number(values.paid_fee),
       }
-      if (editingStudent) await api.patch(`/api/courses/students/${editingStudent.id}`, payload)
-      else await api.post("/api/courses/students", payload)
+      const { data: { student } } = editingStudent
+        ? await api.patch<{ student: CourseStudent }>(`/api/courses/students/${editingStudent.id}`, payload)
+        : await api.post<{ student: CourseStudent }>("/api/courses/students", payload)
 
       toast.success(editingStudent ? "Student record updated." : "Student enrolled successfully.")
       setStudentModalOpen(false)
       setEditingStudent(null)
       setPreselectedCourse(null)
-      await refresh({ courses: true, students: true })
+      const newlyPaid = student.payment_status === "full_paid" && editingStudent?.payment_status !== "full_paid"
+      await Promise.all([
+        refresh({ courses: true, students: true }),
+        newlyPaid && downloadCourseReceipt(student.id),
+      ])
     } catch (err) {
       toast.error(getErrorMessage(err, "Failed to save student."))
     } finally {
       setFormLoading(false)
+    }
+  }
+
+  const handleDownloadReceipt = async (student: CourseStudent) => {
+    if (receiptDownloading || student.payment_status !== "full_paid") return
+    setReceiptDownloading(true)
+    try {
+      await downloadCourseReceipt(student.id)
+    } finally {
+      setReceiptDownloading(false)
     }
   }
 
@@ -276,11 +293,16 @@ export function CourseManager() {
 
     setFormLoading(true)
     try {
-      await api.patch(`/api/courses/students/${studentId}`, { add_payment: addAmount })
+      const { data: { student } } = await api.patch<{ student: CourseStudent }>(
+        `/api/courses/students/${studentId}`, { add_payment: addAmount }
+      )
 
       toast.success("Payment recorded successfully.")
       setPaymentStudent(null)
-      await refresh({ courses: true, students: true })
+      await Promise.all([
+        refresh({ courses: true, students: true }),
+        student.payment_status === "full_paid" && downloadCourseReceipt(student.id),
+      ])
     } catch (err) {
       toast.error(getErrorMessage(err, "Failed to record installment payment."))
     } finally {
@@ -612,6 +634,8 @@ export function CourseManager() {
                 <StudentCard
                   key={student.id}
                   student={student}
+                  receiptDownloading={receiptDownloading}
+                  onDownloadReceipt={handleDownloadReceipt}
                   onEdit={(st) => {
                     if (isReadOnly) {
                       toast.error("Your subscription has expired. Please upgrade to edit student records.")
@@ -709,6 +733,8 @@ export function CourseManager() {
       <CourseDetailDrawer
         course={selectedCourseDetail}
         students={students}
+        receiptDownloading={receiptDownloading}
+        onDownloadReceipt={handleDownloadReceipt}
         open={!!selectedCourseDetail}
         onClose={() => setSelectedCourseDetail(null)}
         onAddStudent={(c) => {

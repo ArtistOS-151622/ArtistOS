@@ -3,6 +3,11 @@ export const INQUIRY_SELECT_FIELDS = `
   user_id,
   customer_id,
   booking_id,
+  course_id,
+  course_name,
+  student_id,
+  applicant,
+  course:courses(id, name, fee, is_active),
   booking_address,
   booking_date,
   start_time,
@@ -23,8 +28,10 @@ const firstOf = (value) => (Array.isArray(value) ? value[0] : value)
 
 /** Adds `services` ([{ ...service, quantity, price }]) from the joined inquiry_services. */
 export function formatInquiry(row) {
+  const { applicant, ...inquiry } = row
   return {
-    ...row,
+    ...inquiry,
+    customer: applicant ?? row.customer,
     services:
       row.inquiry_services
         ?.map((item) => {
@@ -52,6 +59,7 @@ export function getInquiryForUser(supabase, inquiryId, userId) {
  * inquiry restored. → { inquiry, booking_id } or { error }
  */
 export async function convertInquiryToBooking(supabase, inquiry, userId) {
+  if (inquiry.course_name) return { error: "Course inquiries must be confirmed as enrollments." }
   if (inquiry.status === "cancelled") return { error: "Cancelled inquiries cannot be converted." }
   if (inquiry.status === "booked" && inquiry.booking_id) {
     return { inquiry: formatInquiry(inquiry), booking_id: inquiry.booking_id }

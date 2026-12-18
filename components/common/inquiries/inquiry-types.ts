@@ -1,14 +1,17 @@
-export type InquiryStatus = "new" | "booked" | "cancelled"
+export type InquiryStatus = "new" | "booked" | "enrolled" | "cancelled"
 
 export type Inquiry = {
   id: number
   user_id: number
-  customer_id: number
+  customer_id: number | null
   booking_id: number | null
-  booking_address: string
-  booking_date: string
-  start_time: string
-  end_time: string
+  booking_address: string | null
+  booking_date: string | null
+  start_time: string | null
+  end_time: string | null
+  course_name?: string | null
+  course?: { id: number; name: string; fee: number; is_active: boolean } | null
+  student_id?: number | null
   status: InquiryStatus
   additional_request: string | null
   created_at: string

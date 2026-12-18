@@ -1,4 +1,5 @@
 import * as reportsService from "#src/modules/reports/reports.service.js"
+import { academyReport } from "#src/modules/reports/academy-report.js"
 import { queryParam } from "#src/utils/request.js"
 
 /** Filters shared by every report; empty strings count as "not set", as before. */
@@ -36,4 +37,9 @@ export async function payments(req, res) {
       view: queryParam(req, "view") || "all",
     })
   )
+}
+
+export async function academy(req, res) {
+  const { startDate, endDate } = commonFilters(req)
+  res.json(await academyReport(req.artist.id, { startDate, endDate }))
 }

@@ -2,23 +2,19 @@
 
 import { useEffect, useState } from "react"
 import {
-  Clock,
   CreditCard,
+  Download,
   Edit3,
   Flower2,
   GraduationCap,
   ImageIcon,
-  MessageCircle,
   Plus,
   Trash2,
   Users,
   X,
 } from "lucide-react"
 
-import type {
-  Course,
-  CourseStudent,
-} from "@/components/common/courses/course-types"
+import type { Course, CourseStudent } from "@/components/common/courses/course-types"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
@@ -34,7 +30,8 @@ type CourseDetailDrawerProps = {
   onEditStudent: (student: CourseStudent) => void
   onAddPayment: (student: CourseStudent) => void
   onDeleteStudent: (student: CourseStudent) => void
-  studioName?: string
+  receiptDownloading: boolean
+  onDownloadReceipt: (student: CourseStudent) => void
 }
 
 export function CourseDetailDrawer({
@@ -46,7 +43,8 @@ export function CourseDetailDrawer({
   onEditStudent,
   onAddPayment,
   onDeleteStudent,
-  studioName = "Our Academy",
+  receiptDownloading,
+  onDownloadReceipt,
 }: CourseDetailDrawerProps) {
   const [courseImages, setCourseImages] = useState<any[]>([])
   const [loadingImages, setLoadingImages] = useState(false)
@@ -90,33 +88,9 @@ export function CourseDetailDrawer({
   const totalDue = Math.max(0, totalExpected - totalCollected)
 
   const maxSeats = course.max_students || null
-  const seatPercent = maxSeats ? Math.min(100, Math.round((courseStudents.length / maxSeats) * 100)) : null
-
-  const sendWhatsAppSlip = (student: CourseStudent) => {
-    const cleanPhone = student.phone.replace(/[^0-9]/g, "")
-    const dueText =
-      student.pending_fee > 0
-        ? `⏳ *Pending Balance Due:* ₹${student.pending_fee.toLocaleString("en-IN")}`
-        : `✅ *Fee Status:* Fully Paid`
-
-    const message = `🎓 *ADMISSION CONFIRMATION & FEE RECEIPT*
-
-Dear *${student.name}*,
-Your admission for *${course.name}* at *${studioName}* is confirmed!
-
-━━━━━━━━━━━━━━━━━━━
-🗓 *Duration:* ${course.duration}
-⏰ *Timing:* ${course.batch_timing || "Regular Batch"}
-💰 *Total Course Fee:* ₹${student.total_fee.toLocaleString("en-IN")}
-💳 *Fee Paid:* ₹${student.paid_fee.toLocaleString("en-IN")}
-${dueText}
-━━━━━━━━━━━━━━━━━━━
-📍 *Location:* ${student.address || "Studio"}
-
-We look forward to an amazing learning journey together! ✨`
-
-    window.open(`https://wa.me/91${cleanPhone}?text=${encodeURIComponent(message)}`, "_blank")
-  }
+  const seatsFilled = courseStudents.filter((student) => student.status !== "cancelled").length
+  const isFull = maxSeats !== null && seatsFilled >= maxSeats
+  const seatPercent = maxSeats ? Math.min(100, Math.round((seatsFilled / maxSeats) * 100)) : null
 
   return (
     <AppModal
@@ -151,8 +125,8 @@ We look forward to an amazing learning journey together! ✨`
                 <Users className="size-3.5 text-purple-600" />
                 Batch Capacity
               </span>
-              <span className="font-bold text-slate-800">
-                {courseStudents.length} / {maxSeats} Seats Filled ({seatPercent}%)
+              <span className={isFull ? "font-bold text-rose-600" : "font-bold text-slate-800"}>
+                {isFull ? "Batch Full" : `${seatsFilled} / ${maxSeats} Seats Filled (${seatPercent}%)`}
               </span>
             </div>
             <Progress value={seatPercent || 0} className="h-2 bg-slate-200" />
@@ -248,14 +222,15 @@ We look forward to an amazing learning journey together! ✨`
 
         {/* Enrolled Students Section */}
         <div className="space-y-3 pt-2">
-          <div className="flex items-center justify-between">
-            <h4 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-              <GraduationCap className="size-4 text-[#7c3aed]" />
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h4 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+              <GraduationCap className="size-4 shrink-0 text-[#7c3aed]" />
               Enrolled Students ({courseStudents.length})
             </h4>
             <Button
               size="sm"
               onClick={() => onAddStudent(course)}
+              disabled={isFull}
               className="text-xs font-semibold rounded-xl bg-[#7c3aed] hover:bg-[#6d28d9] text-white shadow-sm h-8"
             >
               <Plus className="size-3.5 mr-1" /> Enroll Student
@@ -264,74 +239,82 @@ We look forward to an amazing learning journey together! ✨`
 
           {courseStudents.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-slate-200 p-6 text-center text-xs text-slate-500">
-              No students enrolled in this course yet. Click "+ Enroll Student" above!
+              No students are enrolled in this course yet.
             </div>
           ) : (
-            <div className="space-y-2.5 max-h-60 overflow-y-auto pr-1">
+            <ul className="space-y-2.5">
               {courseStudents.map((st) => (
-                <div
+                <li
                   key={st.id}
-                  className="rounded-2xl border border-slate-100 bg-white p-3.5 shadow-sm flex items-center justify-between gap-3 hover:border-purple-200 transition"
+                  className="flex min-w-0 flex-col gap-3 rounded-2xl border border-slate-100 bg-white p-3.5 shadow-sm transition hover:border-purple-200 sm:flex-row sm:items-center"
                 >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="font-bold text-sm text-slate-900 truncate">{st.name}</span>
-                      {st.payment_status === "full_paid" ? (
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-700">
-                          Paid
-                        </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <span className="min-w-0 text-sm font-bold text-slate-900 [overflow-wrap:anywhere]">{st.name}</span>
+                      {st.pending_fee > 0 ? (
+                        <Badge className="bg-amber-100 text-amber-800">
+                          ₹{st.pending_fee.toLocaleString("en-IN")} due
+                        </Badge>
                       ) : (
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-amber-100 text-amber-700">
-                          ₹{st.pending_fee.toLocaleString("en-IN")} Due
-                        </span>
+                        <Badge className="bg-emerald-100 text-emerald-700">{st.total_fee > 0 ? "Paid" : "No fee"}</Badge>
                       )}
                     </div>
-                    <div className="text-xs text-slate-500 flex items-center gap-2 mt-0.5">
+                    <div className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-xs text-slate-600">
                       <span>{st.phone}</span>
-                      <span>•</span>
                       <span>Paid: ₹{st.paid_fee.toLocaleString("en-IN")} / ₹{st.total_fee.toLocaleString("en-IN")}</span>
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-1.5 shrink-0">
+                  <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-2.5 sm:shrink-0 sm:justify-end sm:border-0 sm:pt-0">
                     {st.pending_fee > 0 && (
                       <Button
                         size="sm"
                         variant="outline"
                         onClick={() => onAddPayment(st)}
-                        className="text-xs h-8 rounded-xl border-amber-200 text-amber-800 hover:bg-amber-50"
+                        className="h-10 rounded-xl border-amber-200 text-xs text-amber-800 hover:bg-amber-50 sm:h-8"
                       >
-                        <CreditCard className="size-3.5 mr-1" /> + Pay
+                        <CreditCard className="size-3.5" /> Pay
                       </Button>
                     )}
-                    <button
+                    {st.payment_status === "full_paid" && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => onDownloadReceipt(st)}
+                        disabled={receiptDownloading}
+                        className="h-10 rounded-xl bg-emerald-50 text-xs text-emerald-700 hover:bg-emerald-100 sm:h-8"
+                        aria-label={`Download receipt for ${st.name}`}
+                      >
+                        <Download className="size-4" /> Receipt
+                      </Button>
+                    )}
+                    <Button
                       type="button"
-                      onClick={() => sendWhatsAppSlip(st)}
-                      className="size-8 rounded-xl bg-emerald-50 text-emerald-600 hover:bg-emerald-100 flex items-center justify-center transition"
-                      title="WhatsApp Slip"
-                    >
-                      <MessageCircle className="size-4" />
-                    </button>
-                    <button
-                      type="button"
+                      size="icon"
+                      variant="ghost"
                       onClick={() => onEditStudent(st)}
-                      className="size-8 rounded-xl hover:bg-slate-100 text-slate-500 hover:text-slate-800 flex items-center justify-center transition"
-                      title="Edit Student"
+                      className="size-10 rounded-xl text-slate-600 hover:bg-slate-100 hover:text-slate-800 sm:size-8"
+                      aria-label={`Edit ${st.name}`}
+                      title="Edit student"
                     >
                       <Edit3 className="size-4" />
-                    </button>
-                    <button
+                    </Button>
+                    <Button
                       type="button"
+                      size="icon"
+                      variant="ghost"
                       onClick={() => onDeleteStudent(st)}
-                      className="size-8 rounded-xl hover:bg-rose-50 text-slate-400 hover:text-rose-600 flex items-center justify-center transition"
-                      title="Delete Student"
+                      className="size-10 rounded-xl text-slate-500 hover:bg-rose-50 hover:text-rose-700 sm:size-8"
+                      aria-label={`Delete ${st.name}`}
+                      title="Delete student"
                     >
                       <Trash2 className="size-4" />
-                    </button>
+                    </Button>
                   </div>
-                </div>
+                </li>
               ))}
-            </div>
+            </ul>
           )}
         </div>
       </div>

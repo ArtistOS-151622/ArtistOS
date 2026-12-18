@@ -8,7 +8,7 @@ import { QuotationPDF } from "#src/modules/bookings/pdf/quotation-pdf.js"
 
 // The ArtistOS watermark, bundled with the server so rendering never depends on the
 // frontend being reachable (the Next.js route fetched it from its own /brand URL).
-const WATERMARK = {
+export const INVOICE_WATERMARK = {
   data: readFileSync(new URL("./assets/artistos-sort-watermark.png", import.meta.url)),
   format: "png",
 }
@@ -101,12 +101,32 @@ export async function renderQuotation(userId, bookingId) {
   const grandTotal = Math.max(0, subTotal - Number(booking.discount) - totalPaid)
   const calculations = { subTotal, discount: Number(booking.discount), grandTotal, totalPaid, dueAmount: grandTotal }
 
-  const { data: artist, error: artistError } = await supabase
+  const artist = await getInvoiceArtist(supabase, userId)
+  if (!artist) throw new PdfError(404, "Artist not found")
+
+  const formattedBooking = { ...booking, customer, services, additional_charges }
+  const buffer = await renderToBuffer(
+    QuotationPDF({
+      booking: formattedBooking,
+      artist,
+      calculations,
+      artistosLogoUrl: INVOICE_WATERMARK,
+    })
+  )
+
+  return {
+    buffer,
+    filename: quotationFilename(artist.studio_name, customer?.customer_name || null, booking.created_at, booking.id),
+  }
+}
+
+export async function getInvoiceArtist(supabase, userId) {
+  const { data: artist, error } = await supabase
     .from("users")
     .select("artist_name, studio_name, phone, email, address, studio_logo_file_id")
     .eq("id", userId)
     .single()
-  if (artistError || !artist) throw new PdfError(404, "Artist not found")
+  if (error || !artist) return null
 
   let studio_logo_url = null
   if (artist.studio_logo_file_id) {
@@ -118,18 +138,5 @@ export async function renderQuotation(userId, bookingId) {
     if (file?.storage_path) studio_logo_url = getPublicUrl(file.storage_path)
   }
 
-  const formattedBooking = { ...booking, customer, services, additional_charges }
-  const buffer = await renderToBuffer(
-    QuotationPDF({
-      booking: formattedBooking,
-      artist: { ...artist, studio_logo_url },
-      calculations,
-      artistosLogoUrl: WATERMARK,
-    })
-  )
-
-  return {
-    buffer,
-    filename: quotationFilename(artist.studio_name, customer?.customer_name || null, booking.created_at, booking.id),
-  }
+  return { ...artist, studio_logo_url }
 }

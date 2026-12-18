@@ -10,7 +10,7 @@ type InternationalPhoneInputProps = {
   label: string;
   value: string;
   onChange: (number: string) => void;
-  onValidityChange: (isValid: boolean) => void;
+  onValidityChange?: (isValid: boolean) => void;
   disabled?: boolean;
   error?: string;
   required?: boolean;

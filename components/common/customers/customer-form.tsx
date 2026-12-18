@@ -12,7 +12,7 @@ import {
 import { isCustomerType } from "@/server/src/shared/customer-type";
 import { ChevronDown, Mail, MapPin, User, Users } from "lucide-react";
 
-import type { CustomerFormValues } from "@/components/common/customers/customer-types";
+import { customerTypeLabels, type CustomerFormValues } from "@/components/common/customers/customer-types";
 import { DatePicker } from "@/components/common/shared/date-picker";
 import { FloatingInput } from "@/components/common/shared/floating-input";
 import { InternationalPhoneInput } from "@/components/common/shared/international-phone-input";
@@ -104,7 +104,7 @@ export function CustomerForm({
           <Users className="size-4 text-slate-400" />
           <span className="flex-1">
             <span className="block text-xs text-slate-500">Customer type</span>
-            {values.customer_type === "regular" ? "Regular customer" : "Standard customer"}
+            {customerTypeLabels[values.customer_type]}
           </span>
           <ChevronDown className="size-4 text-slate-400" />
         </DropdownMenuTrigger>
@@ -115,8 +115,8 @@ export function CustomerForm({
               if (isCustomerType(value)) set("customer_type", value)
             }}
           >
-            <DropdownMenuRadioItem value="standard">Standard customer</DropdownMenuRadioItem>
-            <DropdownMenuRadioItem value="regular">Regular customer</DropdownMenuRadioItem>
+            <DropdownMenuRadioItem value="occasionally">{customerTypeLabels.occasionally}</DropdownMenuRadioItem>
+            <DropdownMenuRadioItem value="regular">{customerTypeLabels.regular}</DropdownMenuRadioItem>
           </DropdownMenuRadioGroup>
         </DropdownMenuContent>
       </DropdownMenu>

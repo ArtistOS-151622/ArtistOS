@@ -1,4 +1,9 @@
-export type CustomerType = "standard" | "regular"
+export const customerTypeLabels = {
+  occasionally: "Occasionally",
+  regular: "Regular",
+} as const
+
+export type CustomerType = keyof typeof customerTypeLabels
 
 export type Customer = {
   id: number
@@ -28,7 +33,7 @@ export type CustomerFormValues = {
 }
 
 export const emptyCustomerForm: CustomerFormValues = {
-  customer_type: "standard",
+  customer_type: "occasionally",
   customer_name: "",
   phone: "",
   alt_phone: "",

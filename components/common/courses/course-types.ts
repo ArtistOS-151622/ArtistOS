@@ -15,6 +15,7 @@ export type Course = {
   start_date?: string | null
   max_students?: number | null
   is_active: boolean
+  inquiry_form_code?: string
   created_at: string
   services?: CourseLearnedService[]
   students_count?: number
@@ -81,4 +82,9 @@ export type StudentFormValues = {
   status: "enrolled" | "ongoing" | "completed" | "cancelled"
   certificate_issued: boolean
   notes: string
+}
+
+export function studentPhoneNumber(phone: string) {
+  const digits = phone.replace(/\D/g, "")
+  return phone.trim().startsWith("+") ? `+${digits}` : `+91${digits}`
 }

@@ -25,6 +25,8 @@ import { useRouter } from "next/navigation"
 import { toast } from "sonner"
 
 import { HeaderPortal } from "@/components/common/dashboard/dashboard-header-context"
+import { downloadCourseReceipt } from "@/components/common/courses/download-course-receipt"
+import { CourseInquiryEnrollment, type EnrollmentValues } from "@/components/common/inquiries/course-inquiry-enrollment"
 import { InquiryCard } from "@/components/common/inquiries/inquiry-card"
 import type { Inquiry } from "@/components/common/inquiries/inquiry-types"
 import { formatPrice } from "@/components/common/services/service-types"
@@ -87,7 +89,7 @@ function getAvatarGradient(name: string) {
   return AVATAR_GRADIENTS[index]
 }
 
-function formatDate(value: string) {
+function formatDate(value: string | null) {
   if (!value) return "—"
   return new Intl.DateTimeFormat("en-IN", {
     day: "2-digit",
@@ -96,7 +98,7 @@ function formatDate(value: string) {
   }).format(new Date(value))
 }
 
-function formatTime(value: string) {
+function formatTime(value: string | null) {
   if (!value) return ""
   const [hourValue, minute = "00"] = value.split(":")
   const hour = Number(hourValue)
@@ -114,6 +116,7 @@ export function InquiryManager() {
   const [inquiries, setInquiries] = useState<Inquiry[]>([])
   const [search, setSearch] = useState("")
   const [status, setStatus] = useState("all")
+  const [type, setType] = useState("all")
   const [page, setPage] = useState(1)
   const [hasMore, setHasMore] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -127,7 +130,6 @@ export function InquiryManager() {
     formLink?.code && typeof window !== "undefined"
       ? `${window.location.origin}/inquiry/f/${formLink.code}`
       : ""
-  const isFormLinkActive = Boolean(formLink?.code)
 
   useEffect(() => {
     async function loadFormLink() {
@@ -160,7 +162,7 @@ export function InquiryManager() {
 
     try {
       const { data } = await api.get<InquiriesResponse>("/api/inquiries", {
-        params: { page: pageNum, search, status },
+        params: { page: pageNum, search, status, type },
         signal: controller.signal,
       })
       if (controller.signal.aborted) return
@@ -193,7 +195,7 @@ export function InquiryManager() {
 
     return () => window.clearTimeout(timer)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [search, status])
+  }, [search, status, type])
 
   async function copyInquiryLink() {
     if (!inquiryLink) return
@@ -244,6 +246,27 @@ export function InquiryManager() {
     }
   }
 
+  async function enrollInquiry(inquiry: Inquiry, values: EnrollmentValues) {
+    setActingId(inquiry.id)
+    setActingAction("convert")
+    try {
+      const { data } = await api.post<{ inquiry: Inquiry }>(`/api/inquiries/${inquiry.id}/enroll`, values)
+      setSelectedInquiry((current) => current?.id === inquiry.id ? data.inquiry : current)
+      setInquiries((current) => current.flatMap((item) => {
+        if (item.id !== inquiry.id) return [item]
+        return status === "all" || status === "enrolled" ? [data.inquiry] : []
+      }))
+      refreshBadges()
+      toast.success("Student enrolled successfully.")
+      if (data.inquiry.student_id && values.paid_fee > 0 && values.paid_fee === values.total_fee) {
+        await downloadCourseReceipt(data.inquiry.student_id)
+      }
+    } finally {
+      setActingId(null)
+      setActingAction(null)
+    }
+  }
+
   async function cancelInquiry(inquiry: Inquiry) {
     if (isReadOnly) {
       toast.error("Your subscription has expired. Please upgrade to update inquiries.")
@@ -279,13 +302,14 @@ export function InquiryManager() {
   const stats = useMemo(() => {
     const total = inquiries.length
     const newCount = inquiries.filter((i) => i.status === "new").length
-    const bookedCount = inquiries.filter((i) => i.status === "booked").length
-    const conversionRate = total > 0 ? Math.round((bookedCount / total) * 100) : 0
-    return { total, newCount, bookedCount, conversionRate }
+    const confirmedCount = inquiries.filter((i) => i.status === "booked" || i.status === "enrolled").length
+    const conversionRate = total > 0 ? Math.round((confirmedCount / total) * 100) : 0
+    return { total, newCount, confirmedCount, conversionRate }
   }, [inquiries])
 
   // Selected Inquiry Services Total
   const selectedServices = selectedInquiry?.services ?? []
+  const isCourseInquiry = Boolean(selectedInquiry?.course_name)
   const selectedTotal = selectedServices.reduce(
     (sum, s) => sum + Number(s.price) * (s.quantity ?? 1),
     0
@@ -320,7 +344,7 @@ export function InquiryManager() {
               <DropdownMenuTrigger
                 className={cn(
                   "inline-flex h-11 w-11 items-center justify-center gap-2 rounded-2xl border border-white/80 bg-white/90 px-0 text-xs font-semibold shadow-md shadow-purple-950/5 outline-none transition hover:bg-slate-50 md:w-auto md:px-3 shrink-0",
-                  status !== "all" && "border-purple-200 bg-purple-50 text-[#7c3aed]"
+                  (status !== "all" || type !== "all") && "border-purple-200 bg-purple-50 text-[#7c3aed]"
                 )}
                 aria-label="Filter inquiries"
               >
@@ -336,7 +360,7 @@ export function InquiryManager() {
                 <DropdownMenuSeparator />
                 <DropdownMenuRadioGroup value={status} onValueChange={setStatus}>
                   <DropdownMenuRadioItem value="all" className="cursor-pointer rounded-xl">
-                    All inquiries
+                    All statuses
                   </DropdownMenuRadioItem>
                   <DropdownMenuRadioItem value="new" className="cursor-pointer rounded-xl">
                     New inquiry
@@ -344,9 +368,21 @@ export function InquiryManager() {
                   <DropdownMenuRadioItem value="booked" className="cursor-pointer rounded-xl">
                     Booking created
                   </DropdownMenuRadioItem>
+                  <DropdownMenuRadioItem value="enrolled" className="cursor-pointer rounded-xl">
+                    Enrolled
+                  </DropdownMenuRadioItem>
                   <DropdownMenuRadioItem value="cancelled" className="cursor-pointer rounded-xl">
                     Cancelled
                   </DropdownMenuRadioItem>
+                </DropdownMenuRadioGroup>
+                <DropdownMenuSeparator />
+                <DropdownMenuLabel className="px-2 py-1 text-xs font-semibold text-slate-500">
+                  Inquiry Type
+                </DropdownMenuLabel>
+                <DropdownMenuRadioGroup value={type} onValueChange={setType}>
+                  <DropdownMenuRadioItem value="all" className="cursor-pointer rounded-xl">All inquiries</DropdownMenuRadioItem>
+                  <DropdownMenuRadioItem value="course" className="cursor-pointer rounded-xl">Course inquiries</DropdownMenuRadioItem>
+                  <DropdownMenuRadioItem value="service" className="cursor-pointer rounded-xl">Service inquiries</DropdownMenuRadioItem>
                 </DropdownMenuRadioGroup>
               </DropdownMenuContent>
             </DropdownMenu>
@@ -406,11 +442,11 @@ export function InquiryManager() {
           </div>
         </div>
 
-        {/* Card 3: Booking Created (Primary Purple) */}
+        {/* Confirmed inquiries */}
         <div className="relative flex flex-col justify-between overflow-hidden rounded-xl sm:rounded-2xl border border-purple-100/90 bg-white/95 p-2 sm:p-3 lg:p-3.5 shadow-xs sm:shadow-sm transition-all hover:shadow-md min-w-0">
           <div className="flex items-center justify-between gap-1">
             <span className="text-[9px] sm:text-xs font-bold uppercase tracking-wider text-slate-400 truncate">
-              <span className="hidden sm:inline">Booking </span>Booked
+              Confirmed
             </span>
             <div className="flex size-5 sm:size-6 lg:size-7 items-center justify-center rounded-lg bg-purple-100 text-[#7c3aed] shrink-0">
               <TrendingUp className="size-3 sm:size-3.5" />
@@ -418,7 +454,7 @@ export function InquiryManager() {
           </div>
           <div className="mt-1 sm:mt-1.5 flex items-baseline justify-between gap-1 min-w-0">
             <p className="text-base sm:text-xl lg:text-2xl font-black text-[#7c3aed] tracking-tight leading-none truncate">
-              {stats.bookedCount}
+              {stats.confirmedCount}
             </p>
             <p className="text-[9px] sm:text-[11px] text-purple-600/90 font-semibold truncate shrink-0">
               {stats.conversionRate}%<span className="hidden sm:inline"> conv</span>
@@ -478,7 +514,7 @@ export function InquiryManager() {
                   loading={actingId === inquiry.id}
                   actingAction={actingId === inquiry.id ? actingAction : null}
                   readOnly={isReadOnly}
-                  onConvert={convertInquiry}
+                  onConvert={(item) => item.course_name ? setSelectedInquiry(item) : void convertInquiry(item)}
                   onCancel={cancelInquiry}
                   onSelect={(inq) => setSelectedInquiry(inq)}
                 />
@@ -507,7 +543,9 @@ export function InquiryManager() {
             </div>
             <h3 className="mt-4 text-lg font-semibold text-slate-900">No inquiries yet</h3>
             <p className="mt-2 max-w-md text-sm leading-6 text-muted-foreground">
-              Share your inquiry form link to collect booking details directly from clients.
+              {search || status !== "all" || type !== "all"
+                ? "No inquiries match your search or filters."
+                : "Share an inquiry link to collect booking requests or course applications."}
             </p>
           </CardContent>
         </Card>
@@ -526,12 +564,12 @@ export function InquiryManager() {
           className={cn(
             "p-0 bg-slate-50/70 border-slate-200/80 shadow-2xl flex flex-col focus:outline-none",
             isMobile
-              ? "w-full max-h-[88vh] rounded-t-[28px] border-t overflow-hidden"
+              ? "w-full max-h-[88dvh] rounded-t-[28px] border-t overflow-hidden"
               : "w-full sm:max-w-xl md:max-w-2xl h-full border-l overflow-y-auto"
           )}
         >
           {selectedInquiry && (
-            <div className="flex flex-col h-full w-full min-w-0 overflow-hidden">
+            <div className="flex min-h-0 flex-col h-full w-full min-w-0 overflow-hidden">
               {/* Mobile Drag Indicator */}
               <div className="sm:hidden flex flex-col items-center pt-2.5 pb-1 bg-white border-b border-slate-100/60 shrink-0">
                 <div className="h-1.5 w-12 rounded-full bg-slate-300" />
@@ -566,7 +604,7 @@ export function InquiryManager() {
                             "font-bold text-[10px] sm:text-xs shrink-0 rounded-lg",
                             selectedInquiry.status === "new"
                               ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                              : selectedInquiry.status === "booked"
+                              : selectedInquiry.status === "booked" || selectedInquiry.status === "enrolled"
                                 ? "bg-purple-50 text-[#7c3aed] border-purple-200"
                                 : "bg-rose-50 text-rose-700 border-rose-200"
                           )}
@@ -575,7 +613,7 @@ export function InquiryManager() {
                             ? "New Inquiry"
                             : selectedInquiry.status === "booked"
                               ? "Booking Created"
-                              : "Cancelled"}
+                              : selectedInquiry.status === "enrolled" ? "Enrolled" : "Cancelled"}
                         </Badge>
                       </div>
                       <p className="text-xs text-slate-500 mt-1 flex items-center gap-1.5 font-medium truncate">
@@ -606,7 +644,11 @@ export function InquiryManager() {
                       <span>Call</span>
                     </a>
                     <a
-                      href={`https://wa.me/${selectedInquiry.customer.phone.replace(/[^0-9]/g, "")}?text=${encodeURIComponent(`Hi ${selectedInquiry.customer.customer_name ?? ""}, we have received your booking inquiry for ${formatDate(selectedInquiry.booking_date)}. Let's confirm your appointment details!`)}`}
+                      href={`https://wa.me/${selectedInquiry.customer.phone.replace(/[^0-9]/g, "")}?text=${encodeURIComponent(
+                        isCourseInquiry
+                          ? `Hi ${selectedInquiry.customer.customer_name}, thank you for your inquiry about ${selectedInquiry.course?.name ?? selectedInquiry.course_name}.`
+                          : `Hi ${selectedInquiry.customer.customer_name}, we have received your booking inquiry for ${formatDate(selectedInquiry.booking_date)}. Let's confirm your appointment details!`
+                      )}`}
                       target="_blank"
                       rel="noreferrer"
                       className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50/60 hover:bg-emerald-100/70 py-2 text-xs font-bold text-emerald-700 shadow-xs transition"
@@ -636,105 +678,117 @@ export function InquiryManager() {
               </SheetHeader>
 
               {/* Scrollable Content Body */}
-              <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 sm:py-5 space-y-4 sm:space-y-5">
-                {/* Appointment Schedule & Location */}
-                <div className="rounded-2xl border border-slate-200/80 bg-white p-3.5 sm:p-4 shadow-xs space-y-3">
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                    Event & Venue Details
-                  </h3>
+              <div className="min-h-0 flex-1 overflow-y-auto px-4 sm:px-6 py-4 sm:py-5 space-y-4 sm:space-y-5">
+                {isCourseInquiry ? (
+                  <CourseInquiryEnrollment
+                    key={selectedInquiry.id}
+                    inquiry={selectedInquiry}
+                    disabled={actingId === selectedInquiry.id || isReadOnly}
+                    onEnroll={(values) => enrollInquiry(selectedInquiry, values)}
+                  />
+                ) : (
+                  <>
+                    {/* Appointment Schedule & Location */}
+                    <div className="rounded-2xl border border-slate-200/80 bg-white p-3.5 sm:p-4 shadow-xs space-y-3">
+                      <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                        Event & Venue Details
+                      </h3>
 
-                  <div className="grid grid-cols-2 gap-2">
-                    <div className="rounded-xl bg-slate-50 p-2.5 sm:p-3 border border-slate-100">
-                      <div className="flex items-center gap-1.5 text-slate-400 text-[10px] uppercase font-bold tracking-wider">
-                        <Calendar className="size-3 text-[#7c3aed]" />
-                        <span>Event Date</span>
-                      </div>
-                      <p className="text-xs sm:text-sm font-extrabold text-slate-900 mt-1 truncate">
-                        {formatDate(selectedInquiry.booking_date)}
-                      </p>
-                    </div>
-
-                    <div className="rounded-xl bg-slate-50 p-2.5 sm:p-3 border border-slate-100">
-                      <div className="flex items-center gap-1.5 text-slate-400 text-[10px] uppercase font-bold tracking-wider">
-                        <Clock className="size-3 text-[#7c3aed]" />
-                        <span>Time Slot</span>
-                      </div>
-                      <p className="text-xs sm:text-sm font-extrabold text-slate-900 mt-1 truncate">
-                        {formatTime(selectedInquiry.start_time)} - {formatTime(selectedInquiry.end_time)}
-                      </p>
-                    </div>
-                  </div>
-
-                  {selectedInquiry.booking_address && (
-                    <div className="rounded-xl bg-slate-50 p-2.5 sm:p-3 border border-slate-100 text-xs text-slate-700 flex items-center justify-between gap-2.5">
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5 text-slate-400 text-[10px] uppercase font-bold tracking-wider mb-1">
-                          <MapPin className="size-3 text-[#7c3aed]" />
-                          <span>Location</span>
-                        </div>
-                        <p className="font-semibold text-slate-800 break-words text-xs sm:text-sm leading-snug">
-                          {selectedInquiry.booking_address}
-                        </p>
-                      </div>
-                      <a
-                        href={`https://maps.google.com/?q=${encodeURIComponent(selectedInquiry.booking_address)}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="flex size-8.5 items-center justify-center rounded-xl bg-blue-50 text-blue-600 hover:bg-blue-600 hover:text-white transition-all shadow-2xs shrink-0 border border-blue-200/80"
-                        title="Open on Google Maps"
-                      >
-                        <MapPin className="size-4" />
-                        <span className="sr-only">Open on Google Maps</span>
-                      </a>
-                    </div>
-                  )}
-                </div>
-
-                {/* Requested Services */}
-                <div className="rounded-2xl border border-slate-200/80 bg-white p-3.5 sm:p-4 shadow-xs space-y-3">
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                      Requested Services ({selectedServices.length})
-                    </h3>
-                    <span className="text-sm font-extrabold text-[#7c3aed]">
-                      {formatPrice(selectedTotal)}
-                    </span>
-                  </div>
-
-                  {selectedServices.length > 0 ? (
-                    <div className="divide-y divide-slate-100 rounded-xl border border-slate-100 overflow-hidden">
-                      {selectedServices.map((s) => (
-                        <div
-                          key={s.id}
-                          className="flex items-center justify-between p-2.5 text-xs bg-slate-50/50"
-                        >
-                          <div className="flex items-center gap-2 min-w-0">
-                            <Sparkles className="size-3.5 text-purple-600 shrink-0" />
-                            <span className="font-bold text-slate-800 truncate">
-                              {s.service_name}
-                            </span>
-                            {(s.quantity ?? 1) > 1 && (
-                              <Badge variant="outline" className="text-[10px] px-1 py-0 font-bold">
-                                Qty: {s.quantity}
-                              </Badge>
-                            )}
+                      <div className="grid grid-cols-2 gap-2">
+                        <div className="rounded-xl bg-slate-50 p-2.5 sm:p-3 border border-slate-100">
+                          <div className="flex items-center gap-1.5 text-slate-400 text-[10px] uppercase font-bold tracking-wider">
+                            <Calendar className="size-3 text-[#7c3aed]" />
+                            <span>Event Date</span>
                           </div>
-                          <span className="font-extrabold text-slate-900 shrink-0">
-                            {formatPrice(Number(s.price) * (s.quantity ?? 1))}
-                          </span>
+                          <p className="text-xs sm:text-sm font-extrabold text-slate-900 mt-1 truncate">
+                            {formatDate(selectedInquiry.booking_date)}
+                          </p>
                         </div>
-                      ))}
+
+                        <div className="rounded-xl bg-slate-50 p-2.5 sm:p-3 border border-slate-100">
+                          <div className="flex items-center gap-1.5 text-slate-400 text-[10px] uppercase font-bold tracking-wider">
+                            <Clock className="size-3 text-[#7c3aed]" />
+                            <span>Time Slot</span>
+                          </div>
+                          <p className="text-xs sm:text-sm font-extrabold text-slate-900 mt-1 truncate">
+                            {formatTime(selectedInquiry.start_time)} - {formatTime(selectedInquiry.end_time)}
+                          </p>
+                        </div>
+                      </div>
+
+                      {selectedInquiry.booking_address && (
+                        <div className="rounded-xl bg-slate-50 p-2.5 sm:p-3 border border-slate-100 text-xs text-slate-700 flex items-center justify-between gap-2.5">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5 text-slate-400 text-[10px] uppercase font-bold tracking-wider mb-1">
+                              <MapPin className="size-3 text-[#7c3aed]" />
+                              <span>Location</span>
+                            </div>
+                            <p className="font-semibold text-slate-800 break-words text-xs sm:text-sm leading-snug">
+                              {selectedInquiry.booking_address}
+                            </p>
+                          </div>
+                          <a
+                            href={`https://maps.google.com/?q=${encodeURIComponent(selectedInquiry.booking_address)}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="flex size-8.5 items-center justify-center rounded-xl bg-blue-50 text-blue-600 hover:bg-blue-600 hover:text-white transition-all shadow-2xs shrink-0 border border-blue-200/80"
+                            title="Open on Google Maps"
+                          >
+                            <MapPin className="size-4" />
+                            <span className="sr-only">Open on Google Maps</span>
+                          </a>
+                        </div>
+                      )}
                     </div>
-                  ) : (
-                    <p className="text-xs text-slate-400 italic">No specific services pre-selected.</p>
-                  )}
-                </div>
+
+                    {/* Requested Services */}
+                    <div className="rounded-2xl border border-slate-200/80 bg-white p-3.5 sm:p-4 shadow-xs space-y-3">
+                      <div className="flex items-center justify-between">
+                        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                          Requested Services ({selectedServices.length})
+                        </h3>
+                        <span className="text-sm font-extrabold text-[#7c3aed]">
+                          {formatPrice(selectedTotal)}
+                        </span>
+                      </div>
+
+                      {selectedServices.length > 0 ? (
+                        <div className="divide-y divide-slate-100 rounded-xl border border-slate-100 overflow-hidden">
+                          {selectedServices.map((s) => (
+                            <div
+                              key={s.id}
+                              className="flex items-center justify-between p-2.5 text-xs bg-slate-50/50"
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <Sparkles className="size-3.5 text-purple-600 shrink-0" />
+                                <span className="font-bold text-slate-800 truncate">
+                                  {s.service_name}
+                                </span>
+                                {(s.quantity ?? 1) > 1 && (
+                                  <Badge variant="outline" className="text-[10px] px-1 py-0 font-bold">
+                                    Qty: {s.quantity}
+                                  </Badge>
+                                )}
+                              </div>
+                              <span className="font-extrabold text-slate-900 shrink-0">
+                                {formatPrice(Number(s.price) * (s.quantity ?? 1))}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="text-xs text-slate-400 italic">No specific services pre-selected.</p>
+                      )}
+                    </div>
+
+                  </>
+                )}
 
                 {/* Additional Client Notes */}
                 {selectedInquiry.additional_request && (
                   <div className="rounded-2xl border border-amber-200/70 bg-amber-50/40 p-3.5 sm:p-4 shadow-xs space-y-1.5">
                     <h3 className="text-xs font-bold uppercase tracking-wider text-amber-800">
-                      Special Client Instructions
+                      {isCourseInquiry ? "Student Message" : "Special Client Instructions"}
                     </h3>
                     <p className="text-xs text-slate-700 leading-relaxed break-words italic">
                       &ldquo;{selectedInquiry.additional_request}&rdquo;
@@ -773,10 +827,11 @@ export function InquiryManager() {
                       )}
                     </Button>
                     <Button
-                      type="button"
+                      type={isCourseInquiry ? "submit" : "button"}
+                      form={isCourseInquiry ? "confirm-course-enrollment" : undefined}
                       className="h-11 rounded-xl bg-[#7c3aed] hover:bg-[#6d28d9] text-xs sm:text-sm font-bold text-white shadow-md shadow-purple-950/10"
-                      disabled={actingId === selectedInquiry.id || isReadOnly}
-                      onClick={() => convertInquiry(selectedInquiry)}
+                      disabled={actingId === selectedInquiry.id || isReadOnly || (isCourseInquiry && !selectedInquiry.course?.is_active)}
+                      onClick={isCourseInquiry ? undefined : () => convertInquiry(selectedInquiry)}
                     >
                       {actingId === selectedInquiry.id && actingAction === "convert" ? (
                         <div className="flex items-center gap-1.5">
@@ -786,7 +841,7 @@ export function InquiryManager() {
                       ) : (
                         <>
                           <CheckCircle2 className="size-4 mr-1.5" />
-                          <span>Confirm & Book</span>
+                          <span>{isCourseInquiry ? "Confirm & Enroll" : "Confirm & Book"}</span>
                         </>
                       )}
                     </Button>
@@ -804,6 +859,10 @@ export function InquiryManager() {
                     <span>View Booking #{selectedInquiry.booking_id}</span>
                     <ExternalLink className="size-4" />
                   </Button>
+                ) : selectedInquiry.status === "enrolled" ? (
+                  <div className="rounded-xl border border-purple-200 bg-purple-50 py-2.5 text-center text-xs font-bold text-[#7c3aed]">
+                    Student enrolled
+                  </div>
                 ) : (
                   <div className="w-full py-2.5 text-center text-xs font-bold text-rose-700 bg-rose-50 rounded-xl border border-rose-100">
                     This inquiry was cancelled
