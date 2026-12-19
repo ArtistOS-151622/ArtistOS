@@ -13,7 +13,8 @@ export function AdminShell({ children }: { children: ReactNode }) {
     pathname.includes('/admin/payments') ? 'payments' :
     pathname.includes('/admin/storage') ? 'storage' :
     pathname.includes('/admin/settings') ? 'settings' :
-    pathname.includes('/admin/support') ? 'support' : 'overview'
+    pathname.includes('/admin/support') ? 'support' :
+    pathname.includes('/admin/contacts') ? 'contacts' : 'overview'
 
   return (
     <HeaderProvider>

@@ -21,5 +21,7 @@ function createLimiter({ windowMs, limit }, message) {
 export const authLimiter = createLimiter(RATE_LIMITS.auth, "Too many attempts. Please try again later.")
 /** Unauthenticated public endpoints. */
 export const publicLimiter = createLimiter(RATE_LIMITS.public, "Too many requests. Please slow down.")
+/** Landing page "Contact us" submissions. */
+export const contactLimiter = createLimiter(RATE_LIMITS.contact, "Too many messages. Please try again later.")
 /** Default for the whole API. */
 export const apiLimiter = createLimiter(RATE_LIMITS.api, "Too many requests. Please slow down.")

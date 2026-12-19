@@ -8,6 +8,7 @@ import {
   HardDrive,
   Settings,
   LifeBuoy,
+  Inbox,
   type LucideIcon,
   LogOut
 } from "lucide-react"
@@ -19,7 +20,7 @@ import { cn } from "@/lib/utils"
 import { api } from "@/lib/api"
 
 type SidebarItem = {
-  id: "overview" | "users" | "payments" | "storage" | "settings" | "support"
+  id: "overview" | "users" | "payments" | "storage" | "settings" | "support" | "contacts"
   icon: LucideIcon
   href: string
   label: string
@@ -31,6 +32,7 @@ const sidebarItems: SidebarItem[] = [
   { id: "payments", icon: CreditCard, href: "/admin/payments", label: "Payments" },
   { id: "storage", icon: HardDrive, href: "/admin/storage", label: "Storage" },
   { id: "support", icon: LifeBuoy, href: "/admin/support", label: "Support" },
+  { id: "contacts", icon: Inbox, href: "/admin/contacts", label: "Contacts" },
   { id: "settings", icon: Settings, href: "/admin/settings", label: "Settings" },
 ]
 

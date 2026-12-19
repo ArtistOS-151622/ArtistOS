@@ -9,6 +9,7 @@ const footerColumns: { title: string; links: { label: string; href: string }[] }
       { label: "Features", href: "/#features" },
       { label: "Pricing", href: "/#pricing" },
       { label: "FAQ", href: "/#faq" },
+      { label: "Contact us", href: "/#contact" },
       { label: "Log in", href: "/login" },
       { label: "Start free trial", href: "/signup" },
     ],

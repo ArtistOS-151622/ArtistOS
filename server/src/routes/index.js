@@ -6,6 +6,7 @@ import { badgesRouter } from "#src/modules/badges/badges.routes.js"
 import { bookingsRouter } from "#src/modules/bookings/bookings.routes.js"
 import { coursesRouter } from "#src/modules/courses/courses.routes.js"
 import { cronRouter } from "#src/modules/cron/cron.routes.js"
+import { publicContactRouter } from "#src/modules/contact/contact.public.routes.js"
 import { customersRouter } from "#src/modules/customers/customers.routes.js"
 import { dashboardRouter } from "#src/modules/dashboard/dashboard.routes.js"
 import { publicInquiryRouter } from "#src/modules/inquiries/inquiries.public.routes.js"
@@ -58,6 +59,7 @@ apiRouter.use("/cron", cronRouter)
 
 // Public, unauthenticated routers.
 apiRouter.use("/public/inquiry", publicInquiryRouter)
+apiRouter.use("/public/contact", publicContactRouter)
 apiRouter.use("/public/portfolio", publicPortfolioRouter)
 
 /**

@@ -23,6 +23,7 @@ export const READ_ONLY_EXEMPT_PREFIXES = Object.freeze([
   "/api/admin/",
   "/api/notifications/",
   "/api/support",
+  "/api/public/contact",
 ])
 
 export const READ_ONLY_ERROR_MESSAGE =
@@ -33,6 +34,8 @@ export const RATE_LIMITS = Object.freeze({
   auth: { windowMs: 15 * 60 * 1000, limit: 20 },
   // Unauthenticated public endpoints (shared links, public inquiry form).
   public: { windowMs: 60 * 1000, limit: 60 },
+  // Landing page "Contact us" form submissions.
+  contact: { windowMs: 10 * 60 * 1000, limit: 5 },
   // Everything else, per IP.
   api: { windowMs: 60 * 1000, limit: 300 },
 })

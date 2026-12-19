@@ -40,6 +40,7 @@ import { OutlineButton } from "@/components/common/shared/outline-button"
 import { CheckItem } from "@/components/common/shared/check-item"
 import { TestimonialCard } from "@/components/common/landing/testimonial-card"
 import { FloatingClientChip } from "@/components/common/landing/floating-client-chip"
+import { ContactSection } from "@/components/common/landing/contact-section"
 import { Footer } from "@/components/common/marketing/footer"
 import { SeoContentSection } from "@/components/common/marketing/seo-content-section"
 import { api } from "@/lib/api"
@@ -234,6 +235,7 @@ export default function Home() {
         <PricingSection />
         <Testimonials />
         <FaqSection />
+        <ContactSection />
         <KeywordSection />
         <SeoContentSection />
         <FinalCta />
@@ -253,7 +255,7 @@ function Header() {
         <NavLink href="#solutions">Features</NavLink>
         <NavLink href="#pricing">Pricing</NavLink>
         <NavLink href="#faq">FAQ</NavLink>
-        <NavLink href="/contact">Contact</NavLink>
+        <NavLink href="#contact">Contact</NavLink>
       </nav>
 
       <div className="flex items-center gap-3">
