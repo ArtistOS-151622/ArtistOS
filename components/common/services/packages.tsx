@@ -30,6 +30,7 @@ import {
 } from "lucide-react"
 import { api, getErrorMessage } from "@/lib/api"
 import { useServices } from "@/lib/hooks/use-lookups"
+import { useIsMobile } from "@/lib/hooks/use-is-mobile"
 import { todayInIndia } from "@/server/src/shared/customer-dates"
 import { Button } from "@/components/ui/button"
 import { FloatingInput, FloatingTextarea } from "@/components/common/shared/floating-input"
@@ -50,7 +51,9 @@ import {
   DropdownMenuContent,
 } from "@/components/ui/dropdown-menu"
 import { Accordion, AccordionItem, AccordionTrigger, AccordionContent } from "@/components/ui/accordion"
+import { CardServiceList } from "@/components/common/shared/card-service-list"
 import { SkeletonCard } from "@/components/common/shared/skeleton-card"
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet"
 import { AppModal } from "@/components/common/shared/app-modal"
 import { CustomerForm } from "../customers/customer-form"
 import { customerPayload, emptyCustomerForm, type Customer } from "../customers/customer-types"
@@ -145,14 +148,29 @@ export function ServiceTabs() {
   )
 }
 export function CustomerPackages({ customer }: { customer: Customer }) {
-  const [open, setOpen] = useState(false)
+  const [view, setView] = useState<"purchases" | "sell">()
   return (
-    <>
-      <Button variant="outline" size="sm" className="relative mt-3" onClick={() => setOpen(true)}>
+    <div className="mt-3 grid grid-cols-[repeat(auto-fit,minmax(min(100%,7.5rem),1fr))] gap-2">
+      <Button
+        variant="outline"
+        size="sm"
+        className="h-10 rounded-xl border-violet-200 bg-white text-violet-700 hover:bg-violet-50"
+        onClick={() => setView("purchases")}
+      >
         <Package /> Packages
       </Button>
-      {open && createPortal(<Packages customer={customer} onClose={() => setOpen(false)} />, document.body)}
-    </>
+      <Button
+        size="sm"
+        className="h-10 rounded-xl bg-[#7c3aed] text-white hover:bg-[#6d28d9]"
+        onClick={() => setView("sell")}
+      >
+        <Plus /> Sell package
+      </Button>
+      {view && createPortal(
+        <Packages customer={customer} directSale={view === "sell"} onClose={() => setView(undefined)} />,
+        document.body
+      )}
+    </div>
   )
 }
 type Action = "save" | "sell" | "pay" | "redeem" | "extend" | "cancel" | "toggle"
@@ -168,18 +186,23 @@ const titles = {
 function Packages({
   customer,
   onClose,
+  directSale = false,
   showToolbar = false,
 }: {
   customer?: Customer
   onClose?: () => void
+  directSale?: boolean
   showToolbar?: boolean
 }) {
   const { data, error } = usePackages(customer?.id)
-  const [action, setAction] = useState<Action>()
+  const isMobile = useIsMobile()
+  const active = data?.templates.filter((t) => t.active) ?? []
+  const [action, setAction] = useState<Action | undefined>(directSale ? "sell" : undefined)
   const { services } = useServices({ enabled: action === "save" })
-  const [plan, setPlan] = useState(blank)
+  const [selectedPlan, setPlan] = useState(blank)
+  const plan = directSale && !selectedPlan.id ? active[0] ?? blank : selectedPlan
   const [sale, setSale] = useState<Sale>()
-  const [client, setClient] = useState("")
+  const [client, setClient] = useState(String(customer?.id ?? ""))
   const [mode, setMode] = useState("Purchase date")
   const [date, setDate] = useState(todayInIndia())
   const [start, setStart] = useState(todayInIndia())
@@ -216,33 +239,16 @@ function Packages({
       disabled={!data}
     />
   )
-  const active = data?.templates.filter((t) => t.active) ?? []
+  const customerLabel = customer && customer.customer_name + " · " + customer.phone
   function sheet(content: React.ReactNode) {
-    if (!customer || !onClose) return content
+    if (!customer || !onClose || (directSale && active.length && !error)) return content
     return (
       <AppModal
         open
-        title="Customer packages"
-        description={customer.customer_name}
-        icon={<Package className="size-5" />}
+        title={directSale ? titles.sell : "Purchased packages"}
+        description={customerLabel}
+        icon={directSale ? <Plus className="size-5" /> : <Package className="size-5" />}
         onClose={onClose}
-        footer={
-          data &&
-          !error &&
-          (active.length ? (
-            <Button
-              className="h-11 w-full rounded-2xl bg-[#7c3aed] font-semibold text-white shadow-md shadow-purple-950/10 hover:bg-[#6d28d9] sm:w-auto sm:px-5"
-              onClick={() => open("sell", active[0])}
-            >
-              <Plus className="size-4" />
-              Sell package
-            </Button>
-          ) : (
-            <span className="text-sm text-slate-500">
-              Create or activate a package in Services to sell it here.
-            </span>
-          ))
-        }
       >
         {content}
       </AppModal>
@@ -266,6 +272,12 @@ function Packages({
         </>
       )
     )
+  if (directSale && !active.length)
+    return sheet(
+      <CatalogueEmpty title="No active packages">
+        Create or activate a package in Services before selling one to this customer.
+      </CatalogueEmpty>
+    )
   const { customers } = data
   const query = search.trim().toLowerCase()
   const matches = (p: Plan) =>
@@ -273,26 +285,30 @@ function Packages({
   const available = data.templates.filter(
     (p) => availability === "all" || p.active === (availability === "active")
   )
-  const ids = new Set(available.map((p) => p.id))
+  const purchases = new Map<number, Sale[]>()
+  for (const sale of data.sales) {
+    const group = purchases.get(sale.template_id)
+    if (group) group.push(sale)
+    else purchases.set(sale.template_id, [sale])
+  }
+  const salesFor = (p: Plan) => p.id == null ? [] : purchases.get(p.id) ?? []
   function compare(a: Plan, b: Plan) {
     if (sortBy === "price_asc") return a.price - b.price
     if (sortBy === "price_desc") return b.price - a.price
     if (sortBy === "name_asc") return a.name.localeCompare(b.name)
     return 0
   }
-  const templates = available.filter(matches).sort(compare)
-  const sales = data.sales
-    .filter(
-      (s) =>
-        (availability === "all" || ids.has(s.template_id)) &&
-        (matches(s.terms) || s.customer.toLowerCase().includes(query) || s.phone?.includes(query))
-    )
-    .sort((a, b) => compare({ ...a.terms, price: a.price }, { ...b.terms, price: b.price }))
+  const templates = available
+    .filter((p) => matches(p) || salesFor(p).some((sale) =>
+      matches(sale.terms) || sale.customer.toLowerCase().includes(query) || sale.phone?.includes(query)
+    ))
+    .sort(compare)
   async function run(payload: object) {
     setBusy(true)
     try {
       await api.post(packagesUrl, payload)
-      setAction(undefined)
+      if (directSale) onClose?.()
+      else setAction(undefined)
       toast.success("Packages updated")
       await revalidate((k) => typeof k === "string" && k.startsWith(packagesUrl))
     } catch (e) {
@@ -321,6 +337,7 @@ function Packages({
   const close = () => {
     if (!busy) {
       if (adding) setAdding(false)
+      else if (directSale) onClose?.()
       else setAction(undefined)
     }
   }
@@ -340,10 +357,10 @@ function Packages({
         <CatalogueEmpty title="No packages added yet">
           Bundle services at one price, set a validity period and track each customer’s remaining visits.
         </CatalogueEmpty>
-      ) : !customer && !templates.length && !sales.length ? (
+      ) : !customer && !templates.length ? (
         <Card className="rounded-[1.75rem] bg-white/80 shadow-md shadow-purple-950/5">
           <CardContent className="flex flex-col items-center gap-3 p-10 text-center">
-            <h3 className="text-lg font-semibold">No matching packages or purchases</h3>
+            <h3 className="text-lg font-semibold">No matching packages</h3>
             <Button
               variant="outline"
               onClick={() => {
@@ -358,7 +375,7 @@ function Packages({
         </Card>
       ) : null}
       {!customer && templates.length > 0 && (
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+        <div className="grid items-start gap-4 md:grid-cols-2 xl:grid-cols-3">
           {templates.map((p) => (
             <Card
               key={p.id}
@@ -401,19 +418,14 @@ function Packages({
                     </DropdownMenuContent>
                   </DropdownMenu>
                 </div>
-                {p.description && (
-                  <p className="mt-3 break-words text-sm leading-5 text-slate-500">{p.description}</p>
-                )}
-                <div className="my-4 rounded-2xl bg-slate-50 px-4 py-2">
-                  {p.items.map((i) => (
-                    <div key={i.id} className="flex justify-between gap-3 py-1.5 text-slate-700">
-                      <span className="min-w-0 break-words">{i.name}</span>
-                      <span className="shrink-0 font-semibold text-violet-700">
-                        {i.qty === null ? "Unlimited" : "× " + i.qty}
-                      </span>
-                    </div>
-                  ))}
-                </div>
+                <CardServiceList
+                  className="my-4"
+                  services={p.items.map(({ id, name, qty }) => ({
+                    id,
+                    name,
+                    detail: qty === null ? "Unlimited" : `× ${qty}`,
+                  }))}
+                />
                 <div className="mt-auto flex items-center justify-between gap-2 border-t border-slate-100 pt-4">
                   <strong className="text-xl tracking-tight text-slate-900">{money(p.price)}</strong>
                   <Badge
@@ -423,54 +435,37 @@ function Packages({
                   </Badge>
                 </div>
                 <p className="mb-4 mt-1 text-xs text-slate-500">{savings(p)}</p>
-                <Button
-                  className="h-10 w-full rounded-xl"
-                  disabled={!p.active}
-                  onClick={() => open("sell", p)}
-                >
-                  Sell package
-                </Button>
+                <div className="@container grid grid-cols-[1.15fr_1fr] gap-2">
+                  <PackagePurchases
+                    plan={p}
+                    sales={salesFor(p)}
+                    open={open}
+                    actionPending={!!action}
+                    isMobile={isMobile}
+                  />
+                  <Button
+                    className="h-10 min-w-0 rounded-xl px-1 text-xs font-semibold @min-[19rem]:text-sm"
+                    disabled={!p.active}
+                    onClick={() => open("sell", p)}
+                  >
+                    <Plus className="hidden @min-[19rem]:block" />
+                    Sell package
+                  </Button>
+                </div>
               </CardContent>
             </Card>
           ))}
         </div>
       )}
-      {customer ? (
-        sales.length ? (
+      {customer && !directSale && (
+        data.sales.length ? (
           <div className="space-y-4">
-            {sales.map((s) => (
+            {data.sales.map((s) => (
               <PurchaseCard key={s.id} sale={s} renewal={renew(s)} open={open} />
             ))}
           </div>
         ) : (
-          <p className="rounded-2xl bg-slate-50 p-6 text-center text-slate-500">No packages purchased yet.</p>
-        )
-      ) : (
-        sales.length > 0 && (
-          <Card className="gap-0 overflow-hidden rounded-2xl border-slate-100 bg-white py-0 shadow-md shadow-purple-950/5">
-            <h2 className="flex items-center gap-2 border-b border-slate-100 px-4 py-4 text-base font-semibold tracking-tight text-slate-900 sm:px-5">
-              <ReceiptText className="size-5 text-violet-600" />
-              Customer purchases
-              <Badge className="bg-violet-50 text-violet-700">{sales.length}</Badge>
-            </h2>
-            <div
-              className={
-                purchaseColumns +
-                " hidden bg-slate-50 px-5 py-3 pr-12 text-xs font-semibold text-slate-500 lg:grid"
-              }
-            >
-              <span>Customer</span>
-              <span>Package</span>
-              <span>Validity</span>
-              <span>Status</span>
-              <span className="text-right">Payment</span>
-            </div>
-            <Accordion>
-              {sales.map((s) => (
-                <PurchaseCard key={s.id} sale={s} showCustomer renewal={renew(s)} open={open} />
-              ))}
-            </Accordion>
-          </Card>
+          <EmptyPurchases>Packages sold to this customer will appear here.</EmptyPurchases>
         )
       )}
       {action &&
@@ -485,7 +480,7 @@ function Packages({
                 : action === "save"
                 ? "Choose services, visit limits, validity and pricing."
                 : action === "sell"
-                ? "Choose a customer and set the package dates and payment."
+                ? customerLabel ?? "Choose a customer and set the package dates and payment."
                 : sale?.customer + " · " + plan.name
             }
             onClose={close}
@@ -694,15 +689,7 @@ function Packages({
                       options={active.map((p) => ({ value: String(p.id), label: p.name + " · " + term(p) }))}
                       onChange={(v) => setPlan(active.find((p) => p.id === Number(v))!)}
                     />
-                    {customer ? (
-                      <FloatingInput
-                        containerClassName="md:col-span-2"
-                        label="Customer"
-                        icon={<User className="size-4" />}
-                        value={customer.customer_name}
-                        readOnly
-                      />
-                    ) : (
+                    {!customer && (
                       <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 md:col-span-2">
                         <FormDropdown
                           containerClassName="min-w-0"
@@ -724,6 +711,13 @@ function Packages({
                         </Button>
                       </div>
                     )}
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-violet-50 px-4 py-3 text-violet-800 md:col-span-2">
+                      <span className="flex items-center gap-2 font-medium">
+                        <Scissors className="size-4" />
+                        {plan.items.length} {plan.items.length === 1 ? "service" : "services"}
+                      </span>
+                      <strong>{money(plan.price)}</strong>
+                    </div>
                     <DatePicker
                       label="Purchase date"
                       value={date}
@@ -738,8 +732,19 @@ function Packages({
                       options={options(["Purchase date", "First use", "Custom"])}
                     />
                     {mode === "Custom" && <DatePicker label="Start date" value={start} onChange={setStart} />}
+                    <p className="flex items-center gap-2 text-xs font-medium text-slate-600 md:col-span-2">
+                      <CalendarDays className="size-4 text-violet-600" />
+                      {mode === "First use"
+                        ? term(plan) + " from first visit"
+                        : end
+                        ? "Valid through " + day(end)
+                        : plan.unit === "lifetime" ? "Lifetime" : "Select a start date"}
+                    </p>
+                    <h3 className="border-t border-slate-100 pt-4 font-semibold text-slate-900 md:col-span-2">
+                      Payment details
+                    </h3>
                     <FloatingInput
-                      containerClassName={mode === "Custom" ? "" : "md:col-span-2"}
+                      containerClassName="md:col-span-2"
                       label="Selling price"
                       icon={<IndianRupee className="size-4" />}
                       key={plan.id}
@@ -751,13 +756,6 @@ function Packages({
                       required
                       defaultValue={plan.price}
                     />
-                    <p className="rounded-xl bg-violet-50 px-4 py-3 text-sm font-medium text-violet-700 md:col-span-2">
-                      {mode === "First use"
-                        ? term(plan) + " from first visit"
-                        : end
-                        ? "Valid through " + end
-                        : "Lifetime"}
-                    </p>
                   </>
                 )}
                 {(action === "pay" || action === "sell") && (
@@ -933,7 +931,89 @@ function PurchaseHistory({ sale }: { sale: Sale }) {
   )
 }
 
-const purchaseColumns = "lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1.2fr)_minmax(0,1fr)_7rem_8rem] lg:gap-4"
+function EmptyPurchases({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-slate-200 bg-slate-50 px-4 py-8 text-center">
+      <ReceiptText className="mb-1 size-7 text-violet-500" />
+      <h3 className="font-semibold text-slate-900">No purchases yet</h3>
+      <p className="text-slate-500">{children}</p>
+    </div>
+  )
+}
+
+function PackagePurchases({
+  plan,
+  sales,
+  open,
+  actionPending,
+  isMobile,
+}: {
+  plan: Plan
+  sales: Sale[]
+  open: React.ComponentProps<typeof PurchaseCard>["open"]
+  actionPending: boolean
+  isMobile: boolean
+}) {
+  const [visible, setVisible] = useState(false)
+  return (
+    <Sheet open={visible && !actionPending} onOpenChange={setVisible}>
+      <SheetTrigger
+        render={
+          <Button
+            variant="outline"
+            className="h-10 min-w-0 gap-1 rounded-xl border-violet-200 px-1 text-xs font-semibold text-violet-700 hover:bg-violet-50 @min-[19rem]:gap-1.5 @min-[19rem]:text-sm"
+          />
+        }
+        aria-label={`Customer purchases for ${plan.name} (${sales.length})`}
+      >
+        <ReceiptText className="hidden @min-[19rem]:block" />
+        Purchases
+        <Badge className="bg-violet-50 px-1.5 text-violet-700">{sales.length}</Badge>
+      </SheetTrigger>
+      <SheetContent
+        side={isMobile ? "bottom" : "right"}
+        className="w-full gap-0 overflow-hidden bg-slate-50 shadow-2xl data-[side=bottom]:max-h-[88dvh] data-[side=bottom]:rounded-t-[28px] data-[side=right]:w-full md:max-w-lg max-md:[&_[data-slot=sheet-close]]:top-10"
+      >
+        {isMobile && (
+          <div aria-hidden="true" className="flex shrink-0 justify-center bg-white pt-2.5 pb-1">
+            <div className="h-1.5 w-12 rounded-full bg-slate-300" />
+          </div>
+        )}
+        <SheetHeader className="shrink-0 flex-row items-center gap-3 border-b border-slate-200 bg-white p-4 pr-12 sm:p-5 sm:pr-14">
+          <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-violet-50 text-violet-600">
+            <Package className="size-5" />
+          </span>
+          <div className="min-w-0">
+            <SheetTitle className="line-clamp-2 break-words text-lg font-semibold leading-6 text-slate-900">
+              {plan.name}
+            </SheetTitle>
+            <SheetDescription className="mt-1 flex items-center gap-2 text-xs font-medium text-slate-500">
+              Customer purchases
+              <Badge className="bg-violet-50 text-violet-700">{sales.length}</Badge>
+            </SheetDescription>
+          </div>
+        </SheetHeader>
+        <div className="min-h-0 flex-auto overflow-y-auto overscroll-contain p-3 sm:p-5 max-md:pb-[calc(1rem+env(safe-area-inset-bottom))]">
+          {sales.length ? (
+            <Accordion className="gap-3">
+              {sales.map((sale) => (
+                <PurchaseCard
+                  key={sale.id}
+                  sale={sale}
+                  showCustomer
+                  renewal={plan.active ? plan : undefined}
+                  open={open}
+                />
+              ))}
+            </Accordion>
+          ) : (
+            <EmptyPurchases>Customers who buy this package will appear here.</EmptyPurchases>
+          )}
+        </div>
+      </SheetContent>
+    </Sheet>
+  )
+}
 
 function PurchaseCard({
   sale: s,
@@ -1104,56 +1184,47 @@ function PurchaseCard({
     const validity = !s.starts
       ? term(s.terms) + " from first visit"
       : s.expires
-      ? "Until " + day(s.expires)
-      : "Lifetime"
+      ? day(s.starts) + " – " + day(s.expires)
+      : "Lifetime from " + day(s.starts)
     return (
-      <AccordionItem value={String(s.id)} className="min-w-0 border-slate-100">
-        <AccordionTrigger className="min-w-0 items-center gap-2 rounded-none px-3 py-4 hover:bg-violet-50/50 hover:no-underline aria-expanded:bg-violet-50/60 sm:px-5">
-          <span
-            className={
-              purchaseColumns +
-              " grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-3"
-            }
-          >
-            <span className="flex min-w-0 items-center gap-2.5">
+      <AccordionItem
+        value={String(s.id)}
+        className="min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm data-open:border-violet-200"
+      >
+        <AccordionTrigger className="relative min-w-0 rounded-2xl p-3 hover:bg-violet-50/40 hover:no-underline focus-visible:ring-inset sm:p-4 [&_[data-slot=accordion-trigger-icon]]:absolute [&_[data-slot=accordion-trigger-icon]]:right-4 [&_[data-slot=accordion-trigger-icon]]:top-6">
+          <span className="flex min-w-0 flex-1 flex-col gap-3">
+            <span className="flex items-center gap-2.5 pr-6">
               <Avatar size="lg" className="rounded-xl">
                 <AvatarFallback className="rounded-xl bg-violet-100 font-bold text-violet-700">
                   {initials || "CU"}
                 </AvatarFallback>
               </Avatar>
-              <span className="min-w-0">
+              <span className="min-w-0 flex-1">
                 <span className="block break-words font-semibold text-slate-900">{s.customer}</span>
                 <span className="block break-words text-xs text-slate-500">{s.phone}</span>
               </span>
-            </span>
-            <span className="min-w-0">
-              <span className="block break-words font-semibold text-slate-800">{s.terms.name}</span>
-              <span className="text-xs text-slate-500">
-                #{s.id} · {day(s.purchased)}
-              </span>
-            </span>
-            <span className="col-span-2 -mt-2 text-xs text-slate-500 lg:col-span-1 lg:mt-0 lg:text-sm lg:text-slate-700">
-              {validity}
-              {s.starts && (
-                <span className="hidden text-xs text-slate-500 lg:block">From {day(s.starts)}</span>
-              )}
-            </span>
-            <span className="col-start-2 row-start-1 justify-self-end lg:col-auto lg:row-auto lg:justify-self-start">
               {badge}
             </span>
-            <span className="col-start-2 row-start-2 max-w-28 break-words text-right lg:col-auto lg:row-auto lg:max-w-none">
-              <span className="block font-bold text-slate-900">{money(s.price)}</span>
+            <span className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 px-3 py-2">
+              <span className="text-base font-bold tracking-tight text-slate-900">{money(s.price)}</span>
               <span className={unpaid > 0 ? "text-xs text-amber-700" : "text-xs text-emerald-700"}>
                 {unpaid > 0 ? money(unpaid) + " due" : "Fully paid"}
               </span>
             </span>
+            <span className="grid gap-1.5 text-xs text-slate-600">
+              <span className="flex items-center gap-2">
+                <ReceiptText className="size-3.5 shrink-0 text-slate-400" />
+                Purchased {day(s.purchased)} · #{s.id}
+              </span>
+              <span className="flex items-center gap-2">
+                <CalendarDays className="size-3.5 shrink-0 text-violet-500" />
+                {validity}
+              </span>
+            </span>
           </span>
         </AccordionTrigger>
-        <AccordionContent className="grid gap-3 px-4 pt-4 sm:px-5 lg:grid-cols-2 lg:gap-10">
-          <div>
-            {s.starts && <p className="mb-3 text-xs text-slate-500 lg:hidden">Valid from {day(s.starts)}</p>}
-            {services}
-          </div>
+        <AccordionContent className="mx-3 border-t border-slate-100 pt-4 sm:mx-4">
+          {services}
           {actions}
         </AccordionContent>
       </AccordionItem>

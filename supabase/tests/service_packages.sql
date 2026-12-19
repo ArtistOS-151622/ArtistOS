@@ -67,12 +67,14 @@ end $$;
 delete from bookings;
 do $$ begin assert (select sum(quantity)=0 from package_events); end $$;
 select package_action(1,'{"action":"pay","id":1,"amount":1000,"method":"Cash"}');
+\ir ../migrations/20261219000000_fix_package_edit_items.sql
 select package_action(1,'{"action":"save","id":1,"price":2500,"duration":1,"unit":"years","name":"New","items":[{"id":1,"qty":null}]}');
 select package_action(1,'{"action":"sell","mode":"First use","id":1,"price":2500,"date":"2025-01-01","amount":0,"method":"Cash","customer":1}');
 select package_action(1,'{"action":"redeem","id":2,"service":1,"qty":100}');
 do $$ begin
  assert (select sum(amount)=1500 from package_events where sale=1);
- assert (select terms->>'name'='Test' from customer_packages where id=1);
+ assert (select name='New' and price=2500 and items->0->'qty'='null'::jsonb from service_packages where id=1);
+ assert (select terms->>'name'='Test' and terms->'items'->0->>'qty'='4' from customer_packages where id=1);
  assert (select starts=(now() at time zone 'Asia/Kolkata')::date and expires=(starts+interval '1 year')::date from customer_packages where id=2);
  assert (select sum(quantity)=100 from package_events where sale=2);
  assert package_action(2,'{"action":"list"}')->'sales'='[]'::jsonb;

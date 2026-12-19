@@ -1,8 +1,8 @@
 "use client"
 
 import { CustomerTypeBadge } from "@/components/common/customers/customer-type-badge"
-import { useState } from "react"
-import { ChevronDown, ChevronRight, Edit, FileText, MapPin, MessageCircle, PhoneCall, Trash } from "lucide-react"
+import { CardServiceList } from "@/components/common/shared/card-service-list"
+import { ChevronRight, Edit, FileText, MapPin, MessageCircle, PhoneCall, Trash } from "lucide-react"
 import { useRouter } from "next/navigation"
 
 import { cn } from "@/lib/utils"
@@ -65,7 +65,6 @@ const statusConfig: Record<
 
 export function BookingCard({ booking, onEdit, onDelete }: BookingCardProps) {
   const router = useRouter()
-  const [showAllServices, setShowAllServices] = useState(false)
   const customer = booking.customer
   const services = booking.services ?? []
 
@@ -241,47 +240,20 @@ export function BookingCard({ booking, onEdit, onDelete }: BookingCardProps) {
           </div>
         </div>
 
-        {/* Services Section - Bullet List with Floating Border Labels */}
-        {services.length > 0 && (
-          <div className="relative rounded-md border border-slate-200/90 bg-slate-50/40 p-2.5 pt-3.5 shadow-2xs transition-all hover:border-slate-300">
-            {/* Floating Label sitting on top border (Left) */}
-            <span className="absolute -top-2 left-3 bg-white px-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-              Services ({services.length})
-            </span>
-
-            {/* Floating Toggle Button sitting on top border (Right) */}
-            {services.length > 1 && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation()
-                  setShowAllServices(!showAllServices)
-                }}
-                className="absolute -top-2 right-3 flex items-center gap-1 bg-white px-1 text-[10px] font-semibold text-purple-600 transition-colors hover:text-purple-800"
-              >
-                <span>{showAllServices ? "Show Less" : "Show More"}</span>
-                <ChevronDown className={cn("size-3 transition-transform duration-200", showAllServices && "rotate-180")} />
-              </button>
-            )}
-
-            {/* Bullet List Inside */}
-            <div className="flex flex-col divide-y divide-slate-100/90">
-              {(showAllServices ? services : services.slice(0, 1)).map((service) => (
-                <div key={service.id} className="flex items-center gap-2 py-1.5 first:pt-0 last:pb-0">
-                  <span className="size-1.5 shrink-0 rounded-full bg-purple-500" />
-                  <span className="truncate text-xs font-semibold text-slate-800 sm:text-sm">
-                    {service.service_name}
-                  </span>
-                  {service.price !== undefined && service.price !== null && (
-                    <span className="ml-auto text-[11px] font-bold text-purple-700">
-                      {booking.package_lines?.[service.id] ? `Package #${booking.package_lines[service.id].sale} · ×${service.quantity ?? 1}` : `₹${Number(service.price).toLocaleString()}`}
-                    </span>
-                  )}
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
+        <CardServiceList
+          services={services.map((service) => {
+            const coverage = booking.package_lines?.[service.id]
+            return {
+              id: service.id,
+              name: service.service_name,
+              detail: service.price == null
+                ? undefined
+                : coverage
+                ? `Package #${coverage.sale} · ×${service.quantity ?? 1}`
+                : `₹${Number(service.price).toLocaleString()}`,
+            }
+          })}
+        />
 
         {/* Additional Request (if any) */}
         {/* {booking.additional_request && (

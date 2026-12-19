@@ -387,14 +387,14 @@ export function MobileAuthForm({ mode = "login" }: MobileAuthFormProps) {
                       value={otp}
                       onChange={handleOtpChange}
                       disabled={loading || needsResend}
-                      containerClassName="gap-2 justify-center"
+                      containerClassName="w-full max-w-[328px]"
                     >
-                      <InputOTPGroup className="gap-2">
+                      <InputOTPGroup className="grid w-full grid-cols-6 gap-1.5 sm:gap-2">
                         {[0, 1, 2, 3, 4, 5].map((index) => (
                           <InputOTPSlot
                             key={index}
                             index={index}
-                            className={`size-12 rounded-xl border text-lg font-bold shadow-sm transition-all ${
+                            className={`size-auto h-11 w-full rounded-xl border text-lg font-bold shadow-sm transition-all sm:h-12 ${
                               needsResend
                                 ? "border-red-200 bg-red-50/50 text-red-400 opacity-60"
                                 : "border-slate-200 text-[#15172e] focus-within:border-[#7c3aed] focus-within:ring-2 focus-within:ring-[#7c3aed]/20"
