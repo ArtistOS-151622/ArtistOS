@@ -15,6 +15,7 @@ import type {
   CourseStudent,
   StudentFormValues,
 } from "@/components/common/courses/course-types"
+import { AcademyFormActions } from "./academy-ui"
 import { Button } from "@/components/ui/button"
 import { DatePicker } from "@/components/common/shared/date-picker"
 import { FloatingDropdown } from "@/components/common/shared/floating-dropdown"
@@ -375,7 +376,7 @@ export function StudentForm({
       />
 
       {/* Actions */}
-      <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+      <AcademyFormActions>
         <Button
           type="button"
           variant="outline"
@@ -399,7 +400,7 @@ export function StudentForm({
             initialData ? "Update Student" : "Enroll Student"
           )}
         </Button>
-      </div>
+      </AcademyFormActions>
     </form>
   )
 }

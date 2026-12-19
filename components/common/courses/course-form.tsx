@@ -4,10 +4,9 @@ import { useEffect, useState } from "react"
 import {
   AlertTriangle,
   BookOpen,
-  Calendar,
   Check,
   Clock,
-  DollarSign,
+  IndianRupee,
   Flower2,
   ImageIcon,
   Loader2,
@@ -22,9 +21,12 @@ import type {
   CourseLearnedService,
 } from "@/components/common/courses/course-types"
 import type { UploadProgressState } from "@/components/common/courses/course-upload-helper"
+import { courseDuration, courseEndDate } from "./course-dates"
+import { AcademyFormActions } from "./academy-ui"
 import { Button } from "@/components/ui/button"
 import { api } from "@/lib/api"
 import { useStorageInfo } from "@/lib/hooks/use-lookups"
+import { FormDropdown } from "@/components/common/shared/form-dropdown"
 import { DatePicker } from "@/components/common/shared/date-picker"
 import {
   FloatingInput,
@@ -34,6 +36,20 @@ import { Label } from "@/components/ui/label"
 import { cn } from "@/lib/utils"
 import { toast } from "sonner"
 
+const batchTimes = Array.from({ length: 48 }, (_, i) => {
+  const hour = Math.floor(i / 2)
+  return `${hour % 12 || 12}:${i % 2 ? "30" : "00"} ${hour < 12 ? "AM" : "PM"}`
+})
+const options = (values: string[]) => values.map((value) => ({ value, label: value }))
+
+function parseBatch(value: string) {
+  const [start, end] = value.split(" - ")
+  if (batchTimes.includes(start) && batchTimes.indexOf(end) > batchTimes.indexOf(start) && value === start + " - " + end) {
+    return { start, end, custom: "" }
+  }
+  return { start: "", end: "", custom: value }
+}
+
 type SlotItem =
   | { type: "existing"; id: number; url: string; name: string; size: number }
   | { type: "new"; file: File; url: string; name: string; size: number }
@@ -41,6 +57,7 @@ type SlotItem =
 
 type CourseFormProps = {
   initialData?: Course | null
+  duplicate?: Course | null
   availableServices: CourseLearnedService[]
   onSubmit: (values: CourseFormValues) => Promise<void>
   onCancel: () => void
@@ -50,23 +67,27 @@ type CourseFormProps = {
 
 export function CourseForm({
   initialData,
+  duplicate,
   availableServices,
   onSubmit,
   onCancel,
   loading,
   uploadProgress,
 }: CourseFormProps) {
-  const [name, setName] = useState(initialData?.name || "")
-  const [duration, setDuration] = useState(initialData?.duration || "")
-  const [fee, setFee] = useState(initialData ? String(initialData.fee) : "")
-  const [description, setDescription] = useState(initialData?.description || "")
-  const [batchTiming, setBatchTiming] = useState(initialData?.batch_timing || "")
-  const [startDate, setStartDate] = useState(initialData?.start_date || "")
+  const defaults = initialData ?? duplicate
+  const [name, setName] = useState(defaults?.name || "")
+  const [fee, setFee] = useState(defaults ? String(defaults.fee) : "")
+  const [description, setDescription] = useState(defaults?.description || "")
+  const [batch, setBatch] = useState(() => parseBatch(defaults?.batch_timing ?? ""))
+  const [startDate, setStartDate] = useState(defaults?.start_date || "")
+  const [endDate, setEndDate] = useState(() => courseEndDate(defaults))
+  const keepDuration = initialData && !endDate && startDate === (initialData.start_date || "")
+  const duration = keepDuration ? initialData.duration : courseDuration(startDate, endDate)
   const [maxStudents, setMaxStudents] = useState(
-    initialData?.max_students ? String(initialData.max_students) : ""
+    defaults?.max_students ? String(defaults.max_students) : ""
   )
   const [selectedServiceIds, setSelectedServiceIds] = useState<number[]>(
-    initialData?.services?.map((s) => s.id) || []
+    defaults?.services?.map((s) => s.id) || []
   )
   const needsService = !initialData && selectedServiceIds.length === 0
   const [errors, setErrors] = useState<Record<string, string>>({})
@@ -89,7 +110,7 @@ export function CourseForm({
       try {
         setLoadingImages(true)
         const { data } = await api.get(`/api/courses/${initialData.id}/portfolio`)
-        const files: any[] = data.data?.files || []
+        const files: { id: number; public_url: string; original_name?: string; file_size: number }[] = data.data?.files || []
         if (isMounted) {
           const newSlots: [SlotItem, SlotItem, SlotItem] = [null, null, null]
           files.slice(0, 3).forEach((f, idx) => {
@@ -184,7 +205,8 @@ export function CourseForm({
     const newErrors: Record<string, string> = {}
 
     if (!name.trim()) newErrors.name = "Course name is required."
-    if (!duration.trim()) newErrors.duration = "Duration is required (e.g. 15 Days, 1 Month)."
+    if (!duration) newErrors.duration = "Select the course start and end dates."
+    if (batch.start && !batch.end) newErrors.batch = "Select the batch end time."
     const numFee = Number(fee)
     if (!fee || isNaN(numFee) || numFee < 0) {
       newErrors.fee = "Please enter a valid fee amount."
@@ -209,15 +231,15 @@ export function CourseForm({
         duration: duration.trim(),
         fee: fee.trim(),
         description: description.trim(),
-        batch_timing: batchTiming.trim(),
+        batch_timing: batch.custom || (batch.start ? `${batch.start} - ${batch.end}` : ""),
         start_date: startDate || "",
         max_students: maxStudents.trim(),
         service_ids: selectedServiceIds,
         images: newImages,
         removed_image_ids: removedImageIds,
       })
-    } catch (err: any) {
-      setErrors({ form: err?.message || "Failed to save course." })
+    } catch (err) {
+      setErrors({ form: err instanceof Error ? err.message : "Failed to save course." })
     }
   }
 
@@ -244,26 +266,73 @@ export function CourseForm({
         required
       />
 
-      {/* Duration & Fee Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <FloatingInput
-          id="course_duration"
-          label="Duration (e.g. 15 Days, 1 Month)"
+      <div className="space-y-2">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <DatePicker
+            label="Start date"
+            value={startDate}
+            disabled={loading}
+            onChange={(value) => {
+              setStartDate(value)
+              if (endDate < value) setEndDate("")
+              setErrors((prev) => ({ ...prev, duration: "" }))
+            }}
+          />
+          <DatePicker
+            label="End date"
+            value={endDate}
+            minDate={startDate}
+            disabled={loading || !startDate}
+            onChange={(value) => {
+              setEndDate(value)
+              setErrors((prev) => ({ ...prev, duration: "" }))
+            }}
+          />
+        </div>
+        {duration && <p className="text-xs font-medium text-violet-700">Duration · {duration}</p>}
+        {errors.duration && <p role="alert" className="text-xs text-red-600">{errors.duration}</p>}
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <FormDropdown
+          label={batch.custom ? "Batch timing" : "Batch start"}
           icon={<Clock className="size-4" />}
-          value={duration}
-          onChange={(e) => {
-            setDuration(e.target.value)
-            if (errors.duration) setErrors((prev) => ({ ...prev, duration: "" }))
+          value={batch.custom || batch.start}
+          options={[
+            { label: "No fixed timing", value: "" },
+            ...(batch.custom ? options([batch.custom]) : []),
+            ...options(batchTimes.slice(0, -1)),
+          ]}
+          onChange={(start) => {
+            if (start && start === batch.custom) return
+            const end = start && batchTimes.indexOf(batch.end) > batchTimes.indexOf(start) ? batch.end : ""
+            setBatch({ start, end, custom: "" })
+            setErrors((prev) => ({ ...prev, batch: "" }))
           }}
-          error={errors.duration}
           disabled={loading}
-          required
         />
+        <div className="space-y-1">
+          <FormDropdown
+            label="Batch end"
+            icon={<Clock className="size-4" />}
+            value={batch.end}
+            options={options(batchTimes.slice(batchTimes.indexOf(batch.start) + 1))}
+            onChange={(end) => {
+              setBatch({ ...batch, end })
+              setErrors((prev) => ({ ...prev, batch: "" }))
+            }}
+            disabled={loading || !batch.start}
+          />
+          {errors.batch && <p role="alert" className="text-xs text-red-600">{errors.batch}</p>}
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <FloatingInput
           id="course_fee"
           label="Course Fee (₹)"
           type="number"
-          icon={<DollarSign className="size-4" />}
+          icon={<IndianRupee className="size-4" />}
           value={fee}
           onChange={(e) => {
             setFee(e.target.value)
@@ -273,39 +342,16 @@ export function CourseForm({
           disabled={loading}
           required
         />
-      </div>
-
-      {/* Batch Timing & Start Date Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <FloatingInput
-          id="course_batch_timing"
-          label="Batch Timing (e.g. 10:00 AM - 1:00 PM)"
-          icon={<Clock className="size-4" />}
-          value={batchTiming}
-          onChange={(e) => setBatchTiming(e.target.value)}
+          id="course_max_students"
+          label="Max students (optional)"
+          type="number"
+          icon={<Users className="size-4" />}
+          value={maxStudents}
+          onChange={(e) => setMaxStudents(e.target.value)}
           disabled={loading}
         />
-        <div className="space-y-1">
-          <DatePicker
-            value={startDate}
-            onChange={(val) => setStartDate(val)}
-            placeholder="Select Start Date"
-            label="Start Date"
-            disabled={loading}
-          />
-        </div>
       </div>
-
-      {/* Maximum Students */}
-      <FloatingInput
-        id="course_max_students"
-        label="Maximum Students per Batch (Optional)"
-        type="number"
-        icon={<Users className="size-4" />}
-        value={maxStudents}
-        onChange={(e) => setMaxStudents(e.target.value)}
-        disabled={loading}
-      />
 
       {/* Course Images Section (Max 3) */}
       <div className="space-y-3 pt-1">
@@ -535,7 +581,7 @@ export function CourseForm({
       )}
 
       {/* Actions */}
-      <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+      <AcademyFormActions>
         <Button
           type="button"
           variant="outline"
@@ -565,7 +611,7 @@ export function CourseForm({
             "Create Course"
           )}
         </Button>
-      </div>
+      </AcademyFormActions>
 
       {/* Zoom Lightbox Preview Modal */}
       {zoomImage && (

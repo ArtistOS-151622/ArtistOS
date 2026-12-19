@@ -1,15 +1,16 @@
 "use client"
 
-import { useEffect, useMemo, useState } from "react"
+import { useMemo, useState } from "react"
+import useSWR from "swr"
+import { useIsMobile } from "@/lib/hooks/use-is-mobile"
 import {
   BookOpen,
   CreditCard,
-  DollarSign,
+  IndianRupee,
   Filter,
   GraduationCap,
   Plus,
   Search,
-  Users,
 } from "lucide-react"
 import { toast } from "sonner"
 
@@ -42,11 +43,17 @@ import { Input } from "@/components/ui/input"
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { AcademyPayments } from "./academy-payments"
+import { AcademyTabs, rupees } from "./academy-ui"
+import { Card } from "@/components/ui/card"
+import { Tabs, TabsContent } from "@/components/ui/tabs"
 import { api, getErrorMessage, isApiError } from "@/lib/api"
 import { invalidateStorageInfo, useServices } from "@/lib/hooks/use-lookups"
 
@@ -56,8 +63,12 @@ type StudentsResponse = { students?: CourseStudent[] }
 export function CourseManager() {
   const { isReadOnly } = useGuardContext()
 
-  const [courses, setCourses] = useState<Course[]>([])
-  const [students, setStudents] = useState<CourseStudent[]>([])
+  const catalogue = useSWR<CoursesResponse>("/api/courses")
+  const roster = useSWR<StudentsResponse>("/api/courses/students")
+  const courses = catalogue.data?.courses ?? []
+  const students = roster.data?.students ?? []
+  const loading = catalogue.isLoading || roster.isLoading
+  const error = catalogue.error || roster.error
   // Services come from the shared cache (also used by the booking form) and
   // never change on this page, so they are no longer refetched after every save.
   const { services: artistServices } = useServices()
@@ -71,20 +82,18 @@ export function CourseManager() {
       })),
     [artistServices]
   )
-  const [stats, setStats] = useState<CourseStats>({
+  const stats = catalogue.data?.stats ?? {
     total_courses: 0,
     total_students: 0,
     total_collected: 0,
     total_pending: 0,
-  })
-
-  const [loading, setLoading] = useState(true)
+  }
   const [formLoading, setFormLoading] = useState(false)
   const [receiptDownloading, setReceiptDownloading] = useState(false)
   const [uploadProgress, setUploadProgress] = useState<UploadProgressState | null>(null)
-  const [error, setError] = useState("")
 
-  // Active Tab: 'courses' | 'students'
+  const [detailTab, setDetailTab] = useState<"courses" | "students">("courses")
+  const [duplicate, setDuplicate] = useState<Course | null>(null)
   const [activeTab, setActiveTab] = useState<string>("courses")
 
   // Search & Filter state
@@ -105,37 +114,8 @@ export function CourseManager() {
 
   const [selectedCourseDetail, setSelectedCourseDetail] = useState<Course | null>(null)
 
-  // Load Data
-  const loadCourses = async () => {
-    const { data } = await api.get<CoursesResponse>("/api/courses")
-    if (data.courses) setCourses(data.courses)
-    if (data.stats) setStats(data.stats)
-  }
-
-  const loadStudents = async () => {
-    const { data } = await api.get<StudentsResponse>("/api/courses/students")
-    if (data.students) setStudents(data.students)
-  }
-
-  /**
-   * Reload only what a change can affect. /api/courses carries the stats,
-   * which are computed from students; each student embeds its course's
-   * name / duration / timing. Reloads after a save run in the background
-   * (no skeleton); only the first load shows the loading state.
-   */
-  const refresh = async (parts: { courses?: boolean; students?: boolean }) => {
-    try {
-      await Promise.all([parts.courses ? loadCourses() : null, parts.students ? loadStudents() : null])
-    } catch (err: unknown) {
-      setError(getErrorMessage(err, "Failed to load courses data."))
-    }
-  }
-
-  useEffect(() => {
-    void refresh({ courses: true, students: true }).finally(() => setLoading(false))
-    // Runs once on mount; refresh only uses state setters.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  const refresh = (includeStudents = true) =>
+    Promise.all([catalogue.mutate(), includeStudents && roster.mutate()])
 
   // 1. Course Handlers
   const handleSaveCourse = async (values: CourseFormValues) => {
@@ -197,11 +177,12 @@ export function CourseManager() {
       const wasEditing = Boolean(editingCourse)
       setCourseModalOpen(false)
       setEditingCourse(null)
+      setDuplicate(null)
       setUploadProgress(null)
       // Course images use storage quota.
       if (hasImagesToUpload || hasImagesToDelete) invalidateStorageInfo()
       // A new course has no students yet; an edit can change what student cards show.
-      await refresh({ courses: true, students: wasEditing })
+      await refresh(wasEditing)
     } catch (err) {
       // Image-upload failures carry their own message; API failures come back as ApiError.
       toast.error(
@@ -228,11 +209,12 @@ export function CourseManager() {
 
       toast.success("Course deleted successfully.")
       setDeletingCourse(null)
+      if (courseFilter === String(deletingCourse.id)) setCourseFilter("all")
       if (selectedCourseDetail?.id === deletingCourse.id) {
         setSelectedCourseDetail(null)
       }
       // Its students are deleted with it (ON DELETE CASCADE).
-      await refresh({ courses: true, students: true })
+      await refresh()
     } catch (err) {
       toast.error(getErrorMessage(err, "Failed to delete course."))
     } finally {
@@ -265,7 +247,7 @@ export function CourseManager() {
       setPreselectedCourse(null)
       const newlyPaid = student.payment_status === "full_paid" && editingStudent?.payment_status !== "full_paid"
       await Promise.all([
-        refresh({ courses: true, students: true }),
+        refresh(),
         newlyPaid && downloadCourseReceipt(student.id),
       ])
     } catch (err) {
@@ -300,7 +282,7 @@ export function CourseManager() {
       toast.success("Payment recorded successfully.")
       setPaymentStudent(null)
       await Promise.all([
-        refresh({ courses: true, students: true }),
+        refresh(),
         student.payment_status === "full_paid" && downloadCourseReceipt(student.id),
       ])
     } catch (err) {
@@ -323,7 +305,7 @@ export function CourseManager() {
 
       toast.success("Student removed successfully.")
       setDeletingStudent(null)
-      await refresh({ courses: true, students: true })
+      await refresh()
     } catch (err) {
       toast.error(getErrorMessage(err, "Failed to delete student record."))
     } finally {
@@ -332,9 +314,12 @@ export function CourseManager() {
   }
 
   // Filtered lists
+  const isCourses = activeTab === "courses"
+  const filtered = courseFilter !== "all" || paymentFilter !== "all"
   const filteredCourses = courses.filter((c) => {
-    if (!search.trim()) return true
-    return c.name.toLowerCase().includes(search.toLowerCase())
+    const full = !!c.max_students && (c.students_count ?? 0) >= c.max_students
+    const status = !c.is_active ? "inactive" : full ? "full" : "active"
+    return (courseFilter === "all" || status === courseFilter) && c.name.toLowerCase().includes(search.trim().toLowerCase())
   })
 
   const filteredStudents = students.filter((s) => {
@@ -345,324 +330,218 @@ export function CourseManager() {
       (s.course?.name || "").toLowerCase().includes(search.toLowerCase())
 
     const matchesCourse = courseFilter === "all" || String(s.course_id) === courseFilter
-    const matchesPayment = paymentFilter === "all" || s.payment_status === paymentFilter
+    const matchesPayment = paymentFilter === "all" || (s.total_fee === 0 ? paymentFilter === "free" : s.payment_status === paymentFilter)
 
     return matchesSearch && matchesCourse && matchesPayment
   })
 
-  return (
-    <div className="w-full max-w-full min-w-0 space-y-3.5 sm:space-y-5 overflow-x-hidden">
-      {/* Topbar Actions Portal */}
-      <HeaderPortal
-        actions={
-          <div className="flex items-center gap-1.5 sm:gap-2.5">
-            <Button
-              variant="outline"
-              onClick={() => {
-                if (isReadOnly) {
-                  toast.error("Your subscription has expired. Please upgrade to enroll students.")
-                  return
-                }
-                setEditingStudent(null)
-                setPreselectedCourse(null)
-                setStudentModalOpen(true)
-              }}
-              disabled={courses.length === 0}
-              className="h-9 sm:h-11 rounded-xl sm:rounded-2xl border-slate-200 bg-white/80 hover:bg-white text-slate-800 shadow-sm text-xs sm:text-sm font-bold px-2.5 sm:px-4 transition-all"
-            >
-              <Users className="size-3.5 sm:size-4 mr-1 sm:mr-2 text-[#7c3aed]" />
-              <span className="hidden xs:inline">Enroll </span>Student
-            </Button>
+  function writable() {
+    if (isReadOnly) toast.error("Your subscription has expired. Please upgrade to make changes.")
+    return !isReadOnly
+  }
 
+  function enroll(course: Course | null) {
+    if (!writable()) return
+    setSelectedCourseDetail(null)
+    setEditingStudent(null)
+    setPreselectedCourse(course)
+    setStudentModalOpen(true)
+  }
+
+  const payments = {
+    receiptDownloading,
+    onDownloadReceipt: handleDownloadReceipt,
+    onAddPayment: (student: CourseStudent) => {
+      if (!writable()) return
+      setSelectedCourseDetail(null)
+      setPaymentStudent(student)
+    },
+  }
+  const studentActions = {
+    ...payments,
+    onEdit: (student: CourseStudent) => {
+      if (!writable()) return
+      setSelectedCourseDetail(null)
+      setEditingStudent(student)
+      setStudentModalOpen(true)
+    },
+    onDelete: (student: CourseStudent) => {
+      if (!writable()) return
+      setSelectedCourseDetail(null)
+      setDeletingStudent(student)
+    },
+  }
+  const grid = "grid min-w-0 items-start gap-3.5 md:grid-cols-2 xl:grid-cols-3"
+  const available = courses.filter((c) => c.is_active && (!c.max_students || (c.students_count ?? 0) < c.max_students))
+  const metrics = [
+    { label: "Courses", value: stats.total_courses, icon: BookOpen, color: "bg-violet-50 text-violet-600" },
+    { label: "Students", value: stats.total_students, icon: GraduationCap, color: "bg-blue-50 text-blue-600" },
+    { label: "Collected", value: rupees(stats.total_collected), icon: IndianRupee, color: "bg-emerald-50 text-emerald-700" },
+    { label: "Pending", value: rupees(stats.total_pending), icon: CreditCard, color: "bg-amber-50 text-amber-700" },
+  ]
+
+  const mobile = useIsMobile()
+  const searchField = (
+    <div className="relative min-w-0 flex-1 md:min-w-48 xl:w-60">
+      <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
+      <Input
+        value={search}
+        aria-label={isCourses ? "Search courses" : "Search students"}
+        placeholder={isCourses ? "Search courses…" : mobile ? "Search students…" : "Name, phone or course…"}
+        onChange={(event) => setSearch(event.target.value)}
+        className="h-11 w-full rounded-xl border-slate-200 bg-white pl-10 text-sm shadow-sm"
+      />
+    </div>
+  )
+  const courseOptions = isCourses
+    ? [["all", "All courses"], ["active", "Active"], ["full", "Full"], ["inactive", "Inactive"]]
+    : [["all", "All courses"], ...courses.map((c) => [String(c.id), c.name])]
+  const feeOptions = [
+    ["all", "All fees"], ["full_paid", "Fully paid"], ["partial", "Partial"], ["unpaid", "Unpaid"], ["free", "No fee"],
+  ]
+  const filters = [
+    { label: isCourses ? "Course status" : "Course", value: courseFilter, change: setCourseFilter, options: courseOptions },
+    ...(isCourses ? [] : [{ label: "Payment status", value: paymentFilter, change: setPaymentFilter, options: feeOptions }]),
+  ].map(({ label, value, change, options }) => ({
+    label,
+    selected: options.find(([id]) => id === value)?.[1] ?? label,
+    menu: (
+      <DropdownMenuRadioGroup value={value} onValueChange={change}>
+        {options.map(([id, name]) => (
+          <DropdownMenuRadioItem key={id} value={id}>
+            <span className="break-words">{name}</span>
+          </DropdownMenuRadioItem>
+        ))}
+      </DropdownMenuRadioGroup>
+    ),
+  }))
+
+  return (
+    <div className="min-w-0 space-y-4">
+      <HeaderPortal
+        search={mobile ? searchField : null}
+        actions={
+          <div className="flex shrink-0 items-center gap-2">
+            {mobile && (
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  aria-label={filtered ? "Filters applied" : "Filters"}
+                  className={`inline-flex size-11 items-center justify-center rounded-2xl border text-violet-600 shadow-sm ${filtered ? "border-violet-300 bg-violet-100" : "border-slate-100 bg-white"}`}
+                >
+                  <Filter className="size-4" />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-56 rounded-2xl p-1.5">
+                  {filters.slice().reverse().map(({ label, menu }, index) => (
+                    <DropdownMenuGroup key={label}>
+                      {index > 0 && <DropdownMenuSeparator />}
+                      <DropdownMenuLabel>{label}</DropdownMenuLabel>
+                      {menu}
+                    </DropdownMenuGroup>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
             <Button
+              aria-label={isCourses ? "New course" : "Enroll student"}
+              className="h-11 rounded-2xl px-3 text-xs sm:px-4 sm:text-sm"
+              disabled={!isCourses && !available.length}
               onClick={() => {
-                if (isReadOnly) {
-                  toast.error("Your subscription has expired. Please upgrade to create courses.")
-                  return
-                }
+                if (!isCourses) return enroll(null)
+                if (!writable()) return
                 setEditingCourse(null)
+                setDuplicate(null)
                 setCourseModalOpen(true)
               }}
-              className="h-9 sm:h-11 rounded-xl sm:rounded-2xl bg-[#7c3aed] hover:bg-[#6d28d9] text-white shadow-md shadow-purple-950/10 text-xs sm:text-sm font-bold px-3 sm:px-5 transition-all"
             >
-              <Plus className="size-3.5 sm:size-4 mr-1 sm:mr-1.5" /> New Course
+              <Plus />
+              <span className="sm:hidden">{isCourses ? "New" : "Enroll"}</span>
+              <span className="hidden sm:inline">{isCourses ? "New course" : "Enroll student"}</span>
             </Button>
           </div>
         }
       />
-
-      {/* KPI Stats Overview Cards */}
-      <div className="grid grid-cols-2 gap-2 sm:gap-3.5 lg:grid-cols-4 w-full min-w-0">
-        <div className="rounded-2xl border border-white/80 bg-white/85 p-2.5 sm:p-4 shadow-sm backdrop-blur-md flex items-center justify-between min-w-0 overflow-hidden">
-          <div className="min-w-0 flex-1 mr-1">
-            <span className="text-[10px] sm:text-[11px] font-bold text-slate-400 uppercase tracking-wider block truncate">Total Courses</span>
-            <span className="text-base sm:text-2xl font-black text-slate-900 mt-0.5 block truncate">{stats.total_courses}</span>
-          </div>
-          <div className="size-8 sm:size-10 rounded-xl bg-purple-100 text-[#7c3aed] flex items-center justify-center font-bold shrink-0">
-            <BookOpen className="size-4 sm:size-5" />
-          </div>
-        </div>
-
-        <div className="rounded-2xl border border-white/80 bg-white/85 p-2.5 sm:p-4 shadow-sm backdrop-blur-md flex items-center justify-between min-w-0 overflow-hidden">
-          <div className="min-w-0 flex-1 mr-1">
-            <span className="text-[10px] sm:text-[11px] font-bold text-slate-400 uppercase tracking-wider block truncate">Active Students</span>
-            <span className="text-base sm:text-2xl font-black text-slate-900 mt-0.5 block truncate">{stats.total_students}</span>
-          </div>
-          <div className="size-8 sm:size-10 rounded-xl bg-blue-100 text-blue-600 flex items-center justify-center font-bold shrink-0">
-            <GraduationCap className="size-4 sm:size-5" />
-          </div>
-        </div>
-
-        <div className="rounded-2xl border border-white/80 bg-white/85 p-2.5 sm:p-4 shadow-sm backdrop-blur-md flex items-center justify-between min-w-0 overflow-hidden">
-          <div className="min-w-0 flex-1 mr-1">
-            <span className="text-[10px] sm:text-[11px] font-bold text-slate-400 uppercase tracking-wider block truncate">Fees Collected</span>
-            <span className="text-base sm:text-2xl font-black text-emerald-700 mt-0.5 block truncate">
-              ₹{stats.total_collected.toLocaleString("en-IN")}
-            </span>
-          </div>
-          <div className="size-8 sm:size-10 rounded-xl bg-emerald-100 text-emerald-600 flex items-center justify-center font-bold shrink-0">
-            <DollarSign className="size-4 sm:size-5" />
-          </div>
-        </div>
-
-        <div className="rounded-2xl border border-white/80 bg-white/85 p-2.5 sm:p-4 shadow-sm backdrop-blur-md flex items-center justify-between min-w-0 overflow-hidden">
-          <div className="min-w-0 flex-1 mr-1">
-            <span className="text-[10px] sm:text-[11px] font-bold text-slate-400 uppercase tracking-wider block truncate">Pending Due</span>
-            <span className="text-base sm:text-2xl font-black text-amber-700 mt-0.5 block truncate">
-              ₹{stats.total_pending.toLocaleString("en-IN")}
-            </span>
-          </div>
-          <div className="size-8 sm:size-10 rounded-xl bg-amber-100 text-amber-600 flex items-center justify-center font-bold shrink-0">
-            <CreditCard className="size-4 sm:size-5" />
-          </div>
-        </div>
+      {error && <p role="alert" className="rounded-xl bg-rose-50 p-3 text-sm text-rose-700">{getErrorMessage(error, "Unable to load academy data.")}</p>}
+      <div className="grid grid-cols-2 gap-2 sm:gap-4 lg:grid-cols-4">
+        {metrics.map(({ label, value, icon: Icon, color }) => (
+          <Card key={label} className="min-w-0 flex-row items-center justify-between gap-1 rounded-2xl border-white/80 bg-white/90 p-3 shadow-sm sm:p-4">
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-slate-500">{label}</p>
+              <p className="mt-1 text-base font-bold tracking-tight text-slate-900 tabular-nums [overflow-wrap:anywhere] sm:text-xl">{loading ? "—" : value}</p>
+            </div>
+            <span className={`hidden size-9 shrink-0 place-items-center rounded-xl min-[420px]:grid ${color}`}><Icon className="size-5" /></span>
+          </Card>
+        ))}
       </div>
-
-      {/* Main Tabs Container */}
-      <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full min-w-0">
-        {/* Top Control Bar: Tabs + Search & Filters */}
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 sm:gap-4 bg-white/70 p-2 sm:p-3 rounded-2xl sm:rounded-3xl border border-white/80 backdrop-blur-md shadow-sm w-full min-w-0">
-          {/* Tabs Switcher */}
-          <TabsList className="bg-slate-100/90 p-1 sm:p-1.5 rounded-xl sm:rounded-2xl w-full sm:w-auto grid grid-cols-2 sm:inline-flex shrink-0 h-auto sm:h-13 items-center">
-            <TabsTrigger
-              value="courses"
-              className="rounded-lg sm:rounded-xl text-xs sm:text-base font-extrabold data-[state=active]:bg-white data-[state=active]:text-[#7c3aed] data-[state=active]:shadow-md py-1.5 sm:py-2.5 px-3 sm:px-6 transition-all sm:h-10 inline-flex items-center justify-center gap-1.5 sm:gap-2.5 cursor-pointer"
-            >
-              <BookOpen className="size-4 sm:size-5 text-[#7c3aed]" /> Courses ({courses.length})
-            </TabsTrigger>
-            <TabsTrigger
-              value="students"
-              className="rounded-lg sm:rounded-xl text-xs sm:text-base font-extrabold data-[state=active]:bg-white data-[state=active]:text-[#7c3aed] data-[state=active]:shadow-md py-1.5 sm:py-2.5 px-3 sm:px-6 transition-all sm:h-10 inline-flex items-center justify-center gap-1.5 sm:gap-2.5 cursor-pointer"
-            >
-              <Users className="size-4 sm:size-5 text-[#7c3aed]" /> Students ({students.length})
-            </TabsTrigger>
-          </TabsList>
-
-          {/* Search & Filter Controls */}
-          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 sm:gap-3 w-full flex-1 sm:max-w-lg min-w-0">
-            <div className="relative flex-1 min-w-[140px]">
-              <Search className="pointer-events-none absolute left-3 sm:left-3.5 top-1/2 -translate-y-1/2 size-4 sm:size-4.5 text-slate-400" />
-              <Input
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder={
-                  activeTab === "courses" ? "Search courses..." : "Search student..."
-                }
-                className="pl-9 sm:pl-10 h-9 sm:h-12 rounded-xl sm:rounded-2xl border-slate-200 bg-white text-xs sm:text-sm focus-visible:ring-purple-500 w-full shadow-sm"
-              />
+      <Tabs value={activeTab} onValueChange={(tab) => {
+        setActiveTab(String(tab))
+        setSearch("")
+        setCourseFilter("all")
+        setPaymentFilter("all")
+      }} className="min-w-0 gap-4">
+        <div className="flex min-w-0 flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+          <div className="sm:w-fit"><AcademyTabs /></div>
+          {!mobile && (
+            <div className="flex min-w-0 items-center gap-2">
+              {searchField}
+              {(!isCourses || filtered) && filters.map(({ label, selected, menu }) => (
+                <DropdownMenu key={label}>
+                  <DropdownMenuTrigger
+                    aria-label={`${label}: ${selected}`}
+                    className="inline-flex h-11 max-w-40 items-center gap-1.5 rounded-2xl border border-slate-200 bg-white px-4 text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50"
+                  >
+                    {label !== "Payment status" && <Filter className="size-4 shrink-0 text-slate-400" />}
+                    <span className="truncate">{selected}</span>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="w-56">{menu}</DropdownMenuContent>
+                </DropdownMenu>
+              ))}
             </div>
-
-            {/* In Students Tab: Extra Filters */}
-            {activeTab === "students" && (
-              <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
-                {/* Course Filter */}
-                <DropdownMenu>
-                  <DropdownMenuTrigger className="inline-flex items-center gap-1.5 h-9 sm:h-12 rounded-xl sm:rounded-2xl border border-slate-200 bg-white px-2.5 sm:px-4 text-xs sm:text-sm font-semibold text-slate-700 outline-none hover:bg-slate-50 transition max-w-[130px] sm:max-w-[190px] shadow-sm">
-                    <Filter className="size-3.5 sm:size-4 text-slate-400 shrink-0" />
-                    <span className="truncate">
-                      {courseFilter === "all"
-                        ? "All Courses"
-                        : courses.find((c) => String(c.id) === courseFilter)?.name || "Course"}
-                    </span>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="w-56">
-                    <DropdownMenuRadioGroup value={courseFilter} onValueChange={setCourseFilter}>
-                      <DropdownMenuRadioItem value="all">All Courses</DropdownMenuRadioItem>
-                      {courses.map((c) => (
-                        <DropdownMenuRadioItem key={c.id} value={String(c.id)}>
-                          {c.name}
-                        </DropdownMenuRadioItem>
-                      ))}
-                    </DropdownMenuRadioGroup>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-
-                {/* Payment Status Filter */}
-                <DropdownMenu>
-                  <DropdownMenuTrigger className="inline-flex items-center gap-1.5 h-9 sm:h-12 rounded-xl sm:rounded-2xl border border-slate-200 bg-white px-2.5 sm:px-4 text-xs sm:text-sm font-semibold text-slate-700 outline-none hover:bg-slate-50 transition shadow-sm">
-                    <span>
-                      {paymentFilter === "all"
-                        ? "All Fees"
-                        : paymentFilter === "full_paid"
-                        ? "Paid"
-                        : paymentFilter === "partial"
-                        ? "Partial"
-                        : "Unpaid"}
-                    </span>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="w-40">
-                    <DropdownMenuRadioGroup value={paymentFilter} onValueChange={setPaymentFilter}>
-                      <DropdownMenuRadioItem value="all">All Payment Statuses</DropdownMenuRadioItem>
-                      <DropdownMenuRadioItem value="full_paid">Fully Paid</DropdownMenuRadioItem>
-                      <DropdownMenuRadioItem value="partial">Partial Due</DropdownMenuRadioItem>
-                      <DropdownMenuRadioItem value="unpaid">Unpaid</DropdownMenuRadioItem>
-                    </DropdownMenuRadioGroup>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </div>
-            )}
-          </div>
+          )}
         </div>
-
-        {/* Tab 1: Courses Content */}
-        <TabsContent value="courses" className="mt-4 w-full min-w-0">
-          {loading ? (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5 sm:gap-4 w-full min-w-0">
-              <SkeletonCard />
-              <SkeletonCard />
-              <SkeletonCard />
-            </div>
-          ) : filteredCourses.length === 0 ? (
-            <div className="rounded-3xl border border-dashed border-slate-200 bg-white/70 p-10 text-center flex flex-col items-center justify-center">
-              <div className="size-16 rounded-2xl bg-purple-50 text-[#7c3aed] flex items-center justify-center mb-3">
-                <BookOpen className="size-8" />
+        {loading ? (
+          <div className={grid}><SkeletonCard /><SkeletonCard /><SkeletonCard /></div>
+        ) : (
+          <>
+            <TabsContent value="courses">
+              {!filteredCourses.length && <Card className="p-8 text-center text-sm text-slate-500">{search || filtered ? "No matching courses." : "Create a course to start enrolling students."}</Card>}
+              <div className={grid}>
+                {filteredCourses.map((course) => (
+                  <CourseCard
+                    key={course.id}
+                    course={course}
+                    onViewDetails={(c, tab) => {
+                      setDetailTab(tab)
+                      setSelectedCourseDetail(c)
+                    }}
+                    onDuplicate={(c) => {
+                      if (!writable()) return
+                      setEditingCourse(null)
+                      setDuplicate({ ...c, name: c.name + " copy" })
+                      setCourseModalOpen(true)
+                    }}
+                    onEdit={(c) => {
+                      if (!writable()) return
+                      setDuplicate(null)
+                      setEditingCourse(c)
+                      setCourseModalOpen(true)
+                    }}
+                    onDelete={(c) => { if (writable()) setDeletingCourse(c) }}
+                    onAddStudent={enroll}
+                  />
+                ))}
               </div>
-              <h3 className="text-base font-bold text-slate-900">No courses found</h3>
-              <p className="text-xs text-slate-500 max-w-sm mt-1 mb-4">
-                {search ? "No courses match your search criteria." : "Create your first workshop or academy course to start enrolling students!"}
-              </p>
-              <Button
-                onClick={() => {
-                  if (isReadOnly) {
-                    toast.error("Your subscription has expired. Please upgrade to create courses.")
-                    return
-                  }
-                  setEditingCourse(null)
-                  setCourseModalOpen(true)
-                }}
-                className="rounded-xl bg-[#7c3aed] hover:bg-[#6d28d9] text-white shadow-sm text-xs font-bold"
-              >
-                <Plus className="size-3.5 mr-1" /> Create First Course
-              </Button>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5 sm:gap-4 w-full min-w-0">
-              {filteredCourses.map((course) => (
-                <CourseCard
-                  key={course.id}
-                  course={course}
-                  onViewDetails={(c) => setSelectedCourseDetail(c)}
-                  onEdit={(c) => {
-                    if (isReadOnly) {
-                      toast.error("Your subscription has expired. Please upgrade to edit courses.")
-                      return
-                    }
-                    setEditingCourse(c)
-                    setCourseModalOpen(true)
-                  }}
-                  onDelete={(c) => {
-                    if (isReadOnly) {
-                      toast.error("Your subscription has expired. Please upgrade to delete courses.")
-                      return
-                    }
-                    setDeletingCourse(c)
-                  }}
-                  onAddStudent={(c) => {
-                    if (isReadOnly) {
-                      toast.error("Your subscription has expired. Please upgrade to enroll students.")
-                      return
-                    }
-                    setEditingStudent(null)
-                    setPreselectedCourse(c)
-                    setStudentModalOpen(true)
-                  }}
-                />
-              ))}
-            </div>
-          )}
-        </TabsContent>
-
-        {/* Tab 2: Students Content */}
-        <TabsContent value="students" className="mt-4 w-full min-w-0">
-          {loading ? (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5 sm:gap-4 w-full min-w-0">
-              <SkeletonCard />
-              <SkeletonCard />
-              <SkeletonCard />
-            </div>
-          ) : filteredStudents.length === 0 ? (
-            <div className="rounded-3xl border border-dashed border-slate-200 bg-white/70 p-10 text-center flex flex-col items-center justify-center">
-              <div className="size-16 rounded-2xl bg-purple-50 text-[#7c3aed] flex items-center justify-center mb-3">
-                <Users className="size-8" />
+            </TabsContent>
+            <TabsContent value="students">
+              {!filteredStudents.length && <Card className="p-8 text-center text-sm text-slate-500">{courses.length ? "No matching students." : "Create a course before enrolling students."}</Card>}
+              <div className={grid}>
+                {filteredStudents.map((student) => <StudentCard key={student.id} student={student} {...studentActions} />)}
               </div>
-              <h3 className="text-base font-bold text-slate-900">No students found</h3>
-              <p className="text-xs text-slate-500 max-w-sm mt-1 mb-4">
-                {search || courseFilter !== "all" || paymentFilter !== "all"
-                  ? "Try changing your search or filter options."
-                  : "Enroll your first student into a course to track their admission and fees!"}
-              </p>
-              {courses.length > 0 && (
-                <Button
-                  onClick={() => {
-                    if (isReadOnly) {
-                      toast.error("Your subscription has expired. Please upgrade to enroll students.")
-                      return
-                    }
-                    setEditingStudent(null)
-                    setPreselectedCourse(null)
-                    setStudentModalOpen(true)
-                  }}
-                  className="rounded-xl bg-[#7c3aed] hover:bg-[#6d28d9] text-white shadow-sm text-xs font-bold"
-                >
-                  <Plus className="size-3.5 mr-1" /> Enroll Student
-                </Button>
-              )}
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5 sm:gap-4 w-full min-w-0">
-              {filteredStudents.map((student) => (
-                <StudentCard
-                  key={student.id}
-                  student={student}
-                  receiptDownloading={receiptDownloading}
-                  onDownloadReceipt={handleDownloadReceipt}
-                  onEdit={(st) => {
-                    if (isReadOnly) {
-                      toast.error("Your subscription has expired. Please upgrade to edit student records.")
-                      return
-                    }
-                    setEditingStudent(st)
-                    setStudentModalOpen(true)
-                  }}
-                  onDelete={(st) => {
-                    if (isReadOnly) {
-                      toast.error("Your subscription has expired. Please upgrade to delete student records.")
-                      return
-                    }
-                    setDeletingStudent(st)
-                  }}
-                  onAddPayment={(st) => {
-                    if (isReadOnly) {
-                      toast.error("Your subscription has expired. Please upgrade to record payments.")
-                      return
-                    }
-                    setPaymentStudent(st)
-                  }}
-                />
-              ))}
-            </div>
-          )}
-        </TabsContent>
+            </TabsContent>
+            <TabsContent value="payments">
+              <AcademyPayments students={filteredStudents} {...payments} />
+            </TabsContent>
+          </>
+        )}
       </Tabs>
 
       {/* Modal: Course Add / Edit */}
@@ -673,10 +552,11 @@ export function CourseManager() {
           setEditingCourse(null)
           setUploadProgress(null)
         }}
-        title={editingCourse ? "Edit Course" : "Create New Course"}
+        title={editingCourse ? "Edit Course" : duplicate ? "Duplicate Course" : "Create New Course"}
       >
         <CourseForm
           initialData={editingCourse}
+          duplicate={duplicate}
           availableServices={services}
           onSubmit={handleSaveCourse}
           onCancel={() => {
@@ -701,7 +581,7 @@ export function CourseManager() {
       >
         <StudentForm
           initialData={editingStudent}
-          courses={courses}
+          courses={editingStudent ? courses : available}
           preselectedCourseId={preselectedCourse?.id || null}
           onSubmit={handleSaveStudent}
           onCancel={() => {
@@ -731,47 +611,16 @@ export function CourseManager() {
 
       {/* Drawer: Course Detail & Dedicated Student Roster */}
       <CourseDetailDrawer
+        key={selectedCourseDetail?.id}
         course={selectedCourseDetail}
         students={students}
-        receiptDownloading={receiptDownloading}
-        onDownloadReceipt={handleDownloadReceipt}
+        initialTab={detailTab}
+        {...payments}
         open={!!selectedCourseDetail}
         onClose={() => setSelectedCourseDetail(null)}
-        onAddStudent={(c) => {
-          if (isReadOnly) {
-            toast.error("Your subscription has expired. Please upgrade to enroll students.")
-            return
-          }
-          setSelectedCourseDetail(null)
-          setEditingStudent(null)
-          setPreselectedCourse(c)
-          setStudentModalOpen(true)
-        }}
-        onEditStudent={(st) => {
-          if (isReadOnly) {
-            toast.error("Your subscription has expired. Please upgrade to edit student records.")
-            return
-          }
-          setSelectedCourseDetail(null)
-          setEditingStudent(st)
-          setStudentModalOpen(true)
-        }}
-        onAddPayment={(st) => {
-          if (isReadOnly) {
-            toast.error("Your subscription has expired. Please upgrade to record payments.")
-            return
-          }
-          setSelectedCourseDetail(null)
-          setPaymentStudent(st)
-        }}
-        onDeleteStudent={(st) => {
-          if (isReadOnly) {
-            toast.error("Your subscription has expired. Please upgrade to delete student records.")
-            return
-          }
-          setSelectedCourseDetail(null)
-          setDeletingStudent(st)
-        }}
+        onAddStudent={enroll}
+        onEditStudent={studentActions.onEdit}
+        onDeleteStudent={studentActions.onDelete}
       />
 
       {/* Dialog: Delete Course Confirm */}

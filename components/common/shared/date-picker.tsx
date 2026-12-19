@@ -27,6 +27,7 @@ type DatePickerProps = {
   className?: string
   placeholder?: string
   id?: string
+  minDate?: string
   maxDate?: string
   showYearPicker?: boolean
   clearable?: boolean
@@ -41,18 +42,20 @@ export function DatePicker({
   placeholder = "Select date...",
   id,
   label,
+  minDate,
   maxDate,
   showYearPicker,
   clearable,
 }: DatePickerProps) {
   const selectedDate = value ? parseISO(value) : null
+  const earliest = minDate ? parseISO(minDate) : null
   const latest = maxDate ? parseISO(maxDate) : null
   const lastYear = (latest ?? new Date()).getFullYear()
-  const [currentMonth, setCurrentMonth] = React.useState(selectedDate ?? latest ?? new Date())
+  const [currentMonth, setCurrentMonth] = React.useState(selectedDate ?? earliest ?? latest ?? new Date())
   const [isOpen, setIsOpen] = React.useState(false)
 
   function handleOpenChange(open: boolean) {
-    if (open) setCurrentMonth(selectedDate ?? latest ?? new Date())
+    if (open) setCurrentMonth(selectedDate ?? earliest ?? latest ?? new Date())
     setIsOpen(open)
   }
 
@@ -138,6 +141,7 @@ export function DatePicker({
               <button
                 type="button"
                 aria-label="Previous month"
+                disabled={!!earliest && monthStart <= earliest}
                 onClick={() => setCurrentMonth(subMonths(currentMonth, 1))}
                 className="flex size-7 items-center justify-center rounded-lg border border-slate-100 bg-white hover:bg-slate-50 text-slate-600 transition"
               >
@@ -194,7 +198,7 @@ export function DatePicker({
                   <button
                     key={idx}
                     type="button"
-                    disabled={!!latest && day > latest}
+                    disabled={(!!earliest && day < earliest) || (!!latest && day > latest)}
                     onClick={() => handleSelect(day)}
                     className={cn(
                       "flex h-8 w-full max-w-8 disabled:opacity-30 items-center justify-center rounded-full text-xs font-medium transition outline-none",

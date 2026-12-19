@@ -1,9 +1,10 @@
 "use client"
 
 import { useState } from "react"
-import { DollarSign, Loader2 } from "lucide-react"
+import { IndianRupee, Loader2 } from "lucide-react"
 
 import type { CourseStudent } from "@/components/common/courses/course-types"
+import { AcademyFormActions } from "./academy-ui"
 import { Button } from "@/components/ui/button"
 import { FloatingInput } from "@/components/common/shared/floating-input"
 
@@ -44,8 +45,8 @@ export function StudentPaymentModal({
 
     try {
       await onSavePayment(student.id, numAmount)
-    } catch (err: any) {
-      setError(err?.message || "Failed to record payment.")
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to record payment.")
     }
   }
 
@@ -87,7 +88,7 @@ export function StudentPaymentModal({
       <FloatingInput
         id="installment_amount"
         label="Installment Amount Paid Now (₹)"
-        icon={<DollarSign className="size-4" />}
+        icon={<IndianRupee className="size-4" />}
         type="number"
         min="0.01"
         step="0.01"
@@ -143,7 +144,7 @@ export function StudentPaymentModal({
       )}
 
       {/* Modal Actions */}
-      <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+      <AcademyFormActions>
         <Button
           type="button"
           variant="outline"
@@ -167,7 +168,7 @@ export function StudentPaymentModal({
             numAmount === currentPending ? "Record & Download Receipt" : "Record Payment"
           )}
         </Button>
-      </div>
+      </AcademyFormActions>
     </form>
   )
 }
