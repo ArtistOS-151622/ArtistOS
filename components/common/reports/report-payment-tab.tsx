@@ -4,12 +4,10 @@ import { useState, useEffect, useMemo } from "react"
 import useSWR from "swr"
 import { useRouter } from "next/navigation"
 import {
-  Search,
   Wallet,
   AlertCircle,
   TrendingUp,
   CreditCard,
-  Download,
   X,
   PieChart as PieChartIcon,
   CheckCircle2,
@@ -34,15 +32,8 @@ import {
   XAxis,
   YAxis,
 } from "recharts"
-import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
+import { ReportToolbar, ReportError, exportReportCsv, reportAxisMoney, reportMoney as formatCurrency, reportDate as formatDate } from "./report-data-view"
 import {
   ChartContainer,
   ChartTooltip,
@@ -54,28 +45,10 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet"
-import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { Badge } from "@/components/ui/badge"
 import { useIsMobile } from "@/lib/hooks/use-is-mobile"
 import { ReportSummaryCard } from "./report-summary-card"
 import { cn } from "@/lib/utils"
-
-function formatCurrency(n: number) {
-  return new Intl.NumberFormat("en-IN", {
-    style: "currency",
-    currency: "INR",
-    maximumFractionDigits: 0,
-  }).format(n || 0)
-}
-
-function formatDate(d: string) {
-  if (!d) return "—"
-  return new Date(d).toLocaleDateString("en-IN", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-  })
-}
 
 const PAYMENT_TYPE_COLORS: Record<string, string> = {
   Advance: "bg-blue-50 text-blue-700 border border-blue-200/80",
@@ -160,21 +133,21 @@ export function ReportPaymentTab({
   // payment_type and view stay server-side: they change which rows come back.
   const params = new URLSearchParams({
     search: debouncedSearch,
-    payment_type: paymentType,
+    payment_type: view === "pending" ? "all" : paymentType,
     view,
   })
   if (dateRange) {
     params.set("start_date", dateRange.start)
     params.set("end_date", dateRange.end)
   }
-  const { data, isLoading: loading } = useSWR<{
+  const { data, error, mutate, isLoading: loading } = useSWR<{
     payments: PaymentRow[]
     pending_bookings: PendingBooking[]
-    totals: any
+    totals: { total_collected: number; total_pending: number; total_installment: number; total_advance: number; total_final: number; pending_count: number }
   }>(`/api/reports/payments?${params}`)
 
   const totals = data?.totals
-  const payments = data?.payments ?? []
+  const payments = useMemo(() => data?.payments ?? [], [data])
   const pendingBookings = data?.pending_bookings ?? []
 
   // Donut chart of payment type breakdown
@@ -182,8 +155,7 @@ export function ReportPaymentTab({
     if (!totals) return []
     const advance = totals.total_advance || 0
     const finalVal = totals.total_final || 0
-    const totalCollected = totals.total_collected || 0
-    const installment = Math.max(0, totalCollected - advance - finalVal)
+    const installment = totals.total_installment
 
     const list = []
     if (advance > 0) list.push({ name: "Advance", value: advance, fill: "#0ea5e9" })
@@ -223,28 +195,16 @@ export function ReportPaymentTab({
         "Balance Due (INR)",
       ]
       const rows = pendingBookings.map((b) => [
-        `"${b.customer_name.replace(/"/g, '""')}"`,
-        `"${b.customer_phone || ""}"`,
+        b.customer_name,
+        b.customer_phone || "",
         b.booking_date,
         b.booking_status,
-        `"${b.services.join(", ")}"`,
+        b.services.join(", "),
         b.total_billed,
         b.total_paid,
         b.balance_due,
       ])
-      const csvContent =
-        "data:text/csv;charset=utf-8," +
-        [headers.join(","), ...rows.map((e) => e.join(","))].join("\n")
-      const encodedUri = encodeURI(csvContent)
-      const link = document.createElement("a")
-      link.setAttribute("href", encodedUri)
-      link.setAttribute(
-        "download",
-        `pending_dues_report_${new Date().toISOString().slice(0, 10)}.csv`
-      )
-      document.body.appendChild(link)
-      link.click()
-      document.body.removeChild(link)
+      exportReportCsv("pending-dues-report", headers, rows)
     } else {
       if (!payments.length) return
       const headers = [
@@ -259,52 +219,66 @@ export function ReportPaymentTab({
       ]
       const rows = payments.map((p) => [
         p.payment_date,
-        `"${p.customer_name.replace(/"/g, '""')}"`,
-        `"${p.customer_phone || ""}"`,
+        p.customer_name,
+        p.customer_phone || "",
         p.booking_date,
         p.payment_type,
         p.payment_method,
         p.amount,
-        `"${(p.remark || "").replace(/"/g, '""')}"`,
+        (p.remark || ""),
       ])
-      const csvContent =
-        "data:text/csv;charset=utf-8," +
-        [headers.join(","), ...rows.map((e) => e.join(","))].join("\n")
-      const encodedUri = encodeURI(csvContent)
-      const link = document.createElement("a")
-      link.setAttribute("href", encodedUri)
-      link.setAttribute(
-        "download",
-        `payments_report_${new Date().toISOString().slice(0, 10)}.csv`
-      )
-      document.body.appendChild(link)
-      link.click()
-      document.body.removeChild(link)
+      exportReportCsv("payments-report", headers, rows)
     }
   }
 
   return (
-    <div className="space-y-5 w-full min-w-0 max-w-full overflow-x-hidden">
+    <section className="min-w-0 space-y-4">
+      <ReportToolbar
+        search={search}
+        onSearch={setSearch}
+        placeholder="Search customer or service"
+        onExport={exportCSV}
+        exportDisabled={loading || search !== debouncedSearch || !!error || !(view === "pending" ? pendingBookings : payments).length}
+        filters={view === "pending" ? [] : [{ label: "Payment type", value: paymentType, onChange: setPaymentType, options: [
+            { value: "all", label: "All types" },
+            { value: "Advance", label: "Advance" },
+            { value: "Installment", label: "Installment" },
+            { value: "Final Payment", label: "Final payment" },
+        ] }]}
+      >
+        <div role="group" aria-label="Payment view" className="flex shrink-0 rounded-xl bg-white p-1 shadow-sm md:gap-1">
+          <Button className="h-9 w-8 p-0 md:w-auto md:px-3" variant={view === "all" ? "default" : "ghost"}
+            aria-pressed={view === "all"} onClick={() => setView("all")}>
+            <CreditCard className="md:hidden" /><span className="sr-only md:not-sr-only">Payments</span>
+          </Button>
+          <Button className="h-9 w-8 p-0 md:w-auto md:px-3" variant={view === "pending" ? "default" : "ghost"}
+            aria-pressed={view === "pending"} onClick={() => setView("pending")}>
+            <Wallet className="md:hidden" /><span className="sr-only md:not-sr-only">Pending ({totals?.pending_count ?? "—"})</span>
+          </Button>
+        </div>
+      </ReportToolbar>
+      {error ? <ReportError retry={() => void mutate()} /> : (
+        <>
       {/* Summary KPI Cards */}
       <div className="grid grid-cols-2 gap-2.5 sm:gap-3.5 lg:grid-cols-4 w-full min-w-0">
         <ReportSummaryCard
           label="Total Collected"
           value={totals ? formatCurrency(totals.total_collected) : "—"}
-          subLabel={totals ? "Net cash flow" : undefined}
+          subLabel={totals ? "Booking payments" : undefined}
           icon={<Wallet className="size-4 sm:size-5" />}
           color="green"
         />
         <ReportSummaryCard
-          label="Advance Paid"
+          label="Advances"
           value={totals ? formatCurrency(totals.total_advance) : "—"}
-          subLabel={totals ? "Secured upfront" : undefined}
+          subLabel={totals ? "Advance payments" : undefined}
           icon={<TrendingUp className="size-4 sm:size-5" />}
           color="blue"
         />
         <ReportSummaryCard
           label="Final Payments"
           value={totals ? formatCurrency(totals.total_final) : "—"}
-          subLabel={totals ? "Settlements" : undefined}
+          subLabel={totals ? "Final installments" : undefined}
           icon={<CreditCard className="size-4 sm:size-5" />}
           color="purple"
         />
@@ -313,7 +287,7 @@ export function ReportPaymentTab({
           value={totals ? formatCurrency(totals.total_pending) : "—"}
           subLabel={totals ? `${totals.pending_count} bookings due` : undefined}
           icon={<AlertCircle className="size-4 sm:size-5" />}
-          color={totals?.total_pending > 0 ? "red" : "green"}
+          color={(totals?.total_pending ?? 0) > 0 ? "red" : "green"}
         />
       </div>
 
@@ -322,7 +296,7 @@ export function ReportPaymentTab({
         <div className="grid gap-4 lg:grid-cols-3 w-full min-w-0 max-w-full overflow-hidden">
           {/* Payment Methods Bar Chart */}
           <div className="lg:col-span-2 rounded-2xl border border-slate-200/80 bg-white p-3.5 sm:p-5 shadow-sm min-w-0 max-w-full overflow-hidden w-full">
-            <div className="flex items-center justify-between pb-2.5 mb-2 border-b border-slate-100 min-w-0 gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 mb-2 border-b border-slate-100 min-w-0 gap-2">
               <div className="flex items-center gap-2 min-w-0">
                 <div className="flex size-7 sm:size-8 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600">
                   <CreditCard className="size-4" />
@@ -363,9 +337,7 @@ export function ReportPaymentTab({
                     type="number"
                     tickLine={false}
                     axisLine={false}
-                    tickFormatter={(val) =>
-                      `₹${val >= 1000 ? `${(val / 1000).toFixed(0)}k` : val}`
-                    }
+                    tickFormatter={reportAxisMoney}
                     tick={{ fill: "#94a3b8", fontSize: 10 }}
                   />
                   <YAxis
@@ -396,7 +368,7 @@ export function ReportPaymentTab({
 
           {/* Payment Type Split Donut */}
           <div className="rounded-2xl border border-slate-200/80 bg-white p-3.5 sm:p-5 shadow-sm flex flex-col justify-between min-w-0 max-w-full overflow-hidden w-full">
-            <div className="flex items-center justify-between pb-2.5 border-b border-slate-100 min-w-0 gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-100 min-w-0 gap-2">
               <div className="flex items-center gap-2 min-w-0">
                 <div className="flex size-7 sm:size-8 shrink-0 items-center justify-center rounded-lg bg-purple-50 text-[#7c3aed]">
                   <PieChartIcon className="size-4" />
@@ -471,137 +443,6 @@ export function ReportPaymentTab({
 
       {/* Main Payment View Toggle & Controls */}
       <div className="rounded-2xl border border-slate-200/80 bg-white shadow-sm overflow-hidden w-full min-w-0 max-w-full">
-        {/* Card Header & Filters */}
-        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 p-3 sm:p-4 border-b border-slate-100 bg-white w-full min-w-0">
-          {/* View Switcher Tabs */}
-          <div className="flex rounded-xl bg-slate-100/90 p-1 shrink-0 w-full sm:w-auto min-w-0">
-            <button
-              onClick={() => setView("all")}
-              className={cn(
-                "flex-1 sm:flex-none flex items-center justify-center gap-1.5 sm:gap-2 rounded-xl px-3 sm:px-4 py-2 text-xs sm:text-sm font-semibold transition-all whitespace-nowrap min-w-0",
-                view === "all"
-                  ? "bg-white text-slate-900 shadow-xs"
-                  : "text-slate-500 hover:text-slate-700"
-              )}
-            >
-              <CreditCard className="size-3.5 sm:size-4 shrink-0" />
-              <span>All Payments</span>
-            </button>
-            <button
-              onClick={() => setView("pending")}
-              className={cn(
-                "flex-1 sm:flex-none flex items-center justify-center gap-1.5 sm:gap-2 rounded-xl px-3 sm:px-4 py-2 text-xs sm:text-sm font-semibold transition-all whitespace-nowrap min-w-0",
-                view === "pending"
-                  ? "bg-rose-600 text-white shadow-xs"
-                  : "text-slate-500 hover:text-slate-700"
-              )}
-            >
-              <AlertCircle className="size-3.5 sm:size-4 shrink-0" />
-              <span>Pending Due</span>
-              {totals?.pending_count > 0 && (
-                <span
-                  className={cn(
-                    "ml-1 rounded-full px-1.5 py-0.2 text-[10px] font-extrabold shrink-0",
-                    view === "pending"
-                      ? "bg-white/20 text-white"
-                      : "bg-rose-100 text-rose-600"
-                  )}
-                >
-                  {totals.pending_count}
-                </span>
-              )}
-            </button>
-          </div>
-
-          {/* Search & Filters */}
-          <div className="flex flex-col sm:flex-row items-center gap-2.5 w-full xl:w-auto min-w-0">
-            {view === "all" && (
-              <>
-                <div className="relative w-full sm:w-60 shrink-0 min-w-0">
-                  <Search className="absolute left-3.5 top-3.5 size-4 text-slate-400 pointer-events-none" />
-                  <Input
-                    placeholder="Search customer or service…"
-                    className="pl-10 pr-8 h-10 sm:h-11 rounded-xl border-slate-200 bg-slate-50/50 shadow-none focus-visible:bg-white w-full transition-colors text-xs sm:text-sm"
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                  />
-                  {search && (
-                    <button
-                      onClick={() => setSearch("")}
-                      className="absolute right-3 top-3 text-slate-400 hover:text-slate-600"
-                    >
-                      <X className="size-4" />
-                    </button>
-                  )}
-                </div>
-
-                <div className="flex items-center gap-2 w-full sm:w-auto justify-between sm:justify-end min-w-0">
-                  <DropdownMenu>
-                    <DropdownMenuTrigger className="inline-flex h-10 sm:h-11 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-xs sm:text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50 transition flex-1 sm:flex-initial min-w-0 truncate">
-                      <span className="truncate">
-                        {paymentType === "all" ? "All Types" : paymentType}
-                      </span>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className="rounded-2xl w-48">
-                      <DropdownMenuRadioGroup
-                        value={paymentType}
-                        onValueChange={setPaymentType}
-                      >
-                        <DropdownMenuRadioItem
-                          value="all"
-                          className="rounded-xl cursor-pointer font-medium text-xs"
-                        >
-                          All Types
-                        </DropdownMenuRadioItem>
-                        <DropdownMenuRadioItem
-                          value="Advance"
-                          className="rounded-xl cursor-pointer font-medium text-xs"
-                        >
-                          Advance
-                        </DropdownMenuRadioItem>
-                        <DropdownMenuRadioItem
-                          value="Installment"
-                          className="rounded-xl cursor-pointer font-medium text-xs"
-                        >
-                          Installment
-                        </DropdownMenuRadioItem>
-                        <DropdownMenuRadioItem
-                          value="Final Payment"
-                          className="rounded-xl cursor-pointer font-medium text-xs"
-                        >
-                          Final Payment
-                        </DropdownMenuRadioItem>
-                      </DropdownMenuRadioGroup>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-
-                  {payments.length > 0 && (
-                    <Button
-                      variant="outline"
-                      onClick={exportCSV}
-                      className="h-10 sm:h-11 rounded-xl border-slate-200 font-semibold text-slate-700 hover:bg-slate-50 shrink-0 text-xs sm:text-sm px-3"
-                    >
-                      <Download className="mr-1.5 size-3.5 text-slate-500" />
-                      <span>Export</span>
-                    </Button>
-                  )}
-                </div>
-              </>
-            )}
-
-            {view === "pending" && pendingBookings.length > 0 && (
-              <Button
-                variant="outline"
-                onClick={exportCSV}
-                className="h-10 sm:h-11 rounded-xl border-slate-200 font-semibold text-slate-700 hover:bg-slate-50 shrink-0 w-full sm:w-auto text-xs sm:text-sm px-3"
-              >
-                <Download className="mr-1.5 size-3.5 text-slate-500" />
-                <span>Export CSV</span>
-              </Button>
-            )}
-          </div>
-        </div>
-
         {/* Card Body */}
         <div className="bg-white w-full min-w-0">
           {loading ? (
@@ -621,7 +462,7 @@ export function ReportPaymentTab({
                   <CheckCircle2 className="size-8" />
                 </div>
                 <p className="font-bold text-slate-700 text-base">
-                  All customer payments are settled!
+                  No matching outstanding balances.
                 </p>
                 <p className="text-sm mt-1 text-slate-400">
                   No outstanding balances or overdue amounts.
@@ -1008,14 +849,14 @@ export function ReportPaymentTab({
           className={cn(
             "p-0 bg-slate-50/70 border-slate-200/80 shadow-2xl flex flex-col focus:outline-none",
             isMobile
-              ? "w-full max-h-[88vh] rounded-t-[28px] border-t overflow-hidden"
+              ? "w-full max-h-[88dvh] rounded-t-[28px] border-t overflow-hidden"
               : "w-full sm:max-w-xl md:max-w-2xl h-full border-l overflow-y-auto"
           )}
         >
           {selectedPayment && (
             <div className="flex flex-col h-full w-full min-w-0 overflow-hidden">
               {/* Mobile Drag Indicator */}
-              <div className="sm:hidden flex flex-col items-center pt-2.5 pb-1 bg-white border-b border-slate-100/60 shrink-0">
+              <div className="md:hidden flex flex-col items-center pt-2.5 pb-1 bg-white border-b border-slate-100/60 shrink-0">
                 <div className="h-1.5 w-12 rounded-full bg-slate-300" />
               </div>
 
@@ -1196,14 +1037,14 @@ export function ReportPaymentTab({
           className={cn(
             "p-0 bg-slate-50/70 border-slate-200/80 shadow-2xl flex flex-col focus:outline-none",
             isMobile
-              ? "w-full max-h-[88vh] rounded-t-[28px] border-t overflow-hidden"
+              ? "w-full max-h-[88dvh] rounded-t-[28px] border-t overflow-hidden"
               : "w-full sm:max-w-xl md:max-w-2xl h-full border-l overflow-y-auto"
           )}
         >
           {selectedPending && (
             <div className="flex flex-col h-full w-full min-w-0 overflow-hidden">
               {/* Mobile Drag Indicator */}
-              <div className="sm:hidden flex flex-col items-center pt-2.5 pb-1 bg-white border-b border-slate-100/60 shrink-0">
+              <div className="md:hidden flex flex-col items-center pt-2.5 pb-1 bg-white border-b border-slate-100/60 shrink-0">
                 <div className="h-1.5 w-12 rounded-full bg-slate-300" />
               </div>
 
@@ -1355,6 +1196,8 @@ export function ReportPaymentTab({
           )}
         </SheetContent>
       </Sheet>
-    </div>
+        </>
+      )}
+    </section>
   )
 }

@@ -4,7 +4,6 @@ import { useState, useEffect, useMemo } from "react"
 import useSWR from "swr"
 import { useRouter } from "next/navigation"
 import {
-  Search,
   Users,
   TrendingUp,
   Wallet,
@@ -18,7 +17,6 @@ import {
   X,
   BookOpen,
   ExternalLink,
-  Download,
   MessageCircle,
   Award,
 } from "lucide-react"
@@ -32,8 +30,6 @@ import {
   XAxis,
   YAxis,
 } from "recharts"
-import { Input } from "@/components/ui/input"
-import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import {
@@ -43,13 +39,8 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet"
 import { useIsMobile } from "@/lib/hooks/use-is-mobile"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
+import { Progress } from "@/components/ui/progress"
+import { ReportToolbar, ReportError, exportReportCsv, reportAxisMoney, reportMoney as formatCurrency, reportDate as formatDate } from "./report-data-view"
 import {
   ChartContainer,
   ChartTooltip,
@@ -58,23 +49,6 @@ import {
 } from "@/components/ui/chart"
 import { ReportSummaryCard } from "./report-summary-card"
 import { cn } from "@/lib/utils"
-
-function formatCurrency(n: number) {
-  return new Intl.NumberFormat("en-IN", {
-    style: "currency",
-    currency: "INR",
-    maximumFractionDigits: 0,
-  }).format(n || 0)
-}
-
-function formatDate(d: string) {
-  if (!d) return "—"
-  return new Date(d).toLocaleDateString("en-IN", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-  })
-}
 
 const STATUS_COLORS: Record<string, string> = {
   confirmed: "bg-blue-50 text-blue-700 border border-blue-200/80",
@@ -95,7 +69,7 @@ const topCustomersChartConfig = {
 } satisfies ChartConfig
 
 const statusPieChartConfig = {
-  paid: { label: "Collected", color: "#10b981" },
+  paid: { label: "Applied", color: "#10b981" },
   due: { label: "Outstanding", color: "#f43f5e" },
 } satisfies ChartConfig
 
@@ -116,6 +90,10 @@ function getAvatarGradient(name: string) {
   return AVATAR_GRADIENTS[index]
 }
 
+function collectionPercent({ total_billed, balance_due }: Pick<CustomerReport, "total_billed" | "balance_due">) {
+  return total_billed > 0 ? Math.round(100 * Math.max(0, 1 - balance_due / total_billed)) : 0
+}
+
 type CustomerReport = {
   id: number
   customer_name: string
@@ -130,7 +108,17 @@ type CustomerReport = {
   total_paid: number
   balance_due: number
   last_booking_date: string | null
-  bookings: any[]
+  bookings: {
+    id: number
+    booking_date: string
+    status: string
+    billed: number
+    paid: number
+    due: number
+    booking_services: { quantity: number; unit_price: number | null; service: { service_name: string; price: number } | null }[]
+    booking_additional_charges: { rate: number; quantity: number }[]
+    booking_payments: { id: number; payment_type: string; payment_method: string; amount: number; payment_date: string }[]
+  }[]
 }
 
 /** Same order the API used; done here so changing the sort sends no request. */
@@ -168,9 +156,9 @@ export function ReportCustomerTab({
     params.set("start_date", dateRange.start)
     params.set("end_date", dateRange.end)
   }
-  const { data, isLoading: loading } = useSWR<{
+  const { data, error, mutate, isLoading: loading } = useSWR<{
     customers: CustomerReport[]
-    totals: any
+    totals: { total_customers: number; total_paid: number; total_billed: number; balance_due: number }
   }>(`/api/reports/customers?${params}`)
 
   const totals = data?.totals
@@ -196,22 +184,16 @@ export function ReportCustomerTab({
   // Collection breakdown pie data
   const collectionPieData = useMemo(() => {
     if (!totals) return []
-    const paid = totals.total_paid || 0
-    const due = totals.balance_due || 0
+    const paid = Math.max(0, totals.total_billed - totals.balance_due)
+    const due = Math.max(0, totals.balance_due)
     if (paid === 0 && due === 0) return []
     return [
-      { name: "Collected", value: paid, fill: "#10b981" },
+      { name: "Applied", value: paid, fill: "#10b981" },
       { name: "Outstanding", value: due, fill: "#f43f5e" },
     ]
   }, [totals])
 
-  const collectionRate = useMemo(() => {
-    if (!totals || !totals.total_billed || totals.total_billed === 0) return 0
-    return Math.min(
-      100,
-      Math.round(((totals.total_paid || 0) / totals.total_billed) * 100)
-    )
-  }, [totals])
+  const collectionRate = totals ? collectionPercent(totals) : 0
 
   // Export to CSV
   function exportCSV() {
@@ -227,45 +209,48 @@ export function ReportCustomerTab({
       "Last Booking Date",
     ]
     const rows = customers.map((c) => [
-      `"${c.customer_name.replace(/"/g, '""')}"`,
-      `"${c.phone || ""}"`,
-      `"${c.email || ""}"`,
+      c.customer_name,
+      c.phone || "",
+      c.email || "",
       c.booking_count,
       c.total_billed,
       c.total_paid,
       c.balance_due,
       c.last_booking_date || "",
     ])
-    const csvContent =
-      "data:text/csv;charset=utf-8," +
-      [headers.join(","), ...rows.map((e) => e.join(","))].join("\n")
-    const encodedUri = encodeURI(csvContent)
-    const link = document.createElement("a")
-    link.setAttribute("href", encodedUri)
-    link.setAttribute(
-      "download",
-      `customers_report_${new Date().toISOString().slice(0, 10)}.csv`
-    )
-    document.body.appendChild(link)
-    link.click()
-    document.body.removeChild(link)
+    exportReportCsv("customers-report", headers, rows)
   }
 
   return (
-    <div className="space-y-5 w-full min-w-0 max-w-full overflow-x-hidden">
-      {/* Summary KPI Cards */}
+    <section className="min-w-0 space-y-4">
+      <ReportToolbar
+        search={search}
+        onSearch={setSearch}
+        placeholder="Search customers"
+        onExport={exportCSV}
+        exportDisabled={loading || search !== debouncedSearch || !!error || !customers.length}
+        filters={[{ label: "Sort by", value: sort, onChange: setSort, options: [
+            { value: "recent", label: "Recent booking" },
+            { value: "most_bookings", label: "Most bookings" },
+            { value: "highest_billed", label: "Highest billed" },
+            { value: "highest_due", label: "Highest due" },
+            { value: "name", label: "Name A–Z" },
+        ] }]}
+      />
+      {error ? <ReportError retry={() => void mutate()} /> : (
+        <>
       <div className="grid grid-cols-2 gap-2.5 sm:gap-3.5 lg:grid-cols-4 w-full min-w-0">
         <ReportSummaryCard
           label="Total Customers"
           value={String(totals?.total_customers ?? "—")}
-          subLabel={totals ? "Active client base" : undefined}
+          subLabel={totals ? "Matching customers" : undefined}
           icon={<Users className="size-4 sm:size-5" />}
           color="purple"
         />
         <ReportSummaryCard
           label="Total Billed"
           value={totals ? formatCurrency(totals.total_billed) : "—"}
-          subLabel={totals ? "Gross value" : undefined}
+          subLabel={totals ? "Booking value" : undefined}
           icon={<TrendingUp className="size-4 sm:size-5" />}
           color="blue"
         />
@@ -280,10 +265,10 @@ export function ReportCustomerTab({
           label="Outstanding Due"
           value={totals ? formatCurrency(totals.balance_due) : "—"}
           subLabel={
-            totals?.balance_due > 0 ? "Pending dues" : "All clear"
+            (totals?.balance_due ?? 0) > 0 ? "Pending dues" : "All clear"
           }
           icon={<AlertCircle className="size-4 sm:size-5" />}
-          color={totals?.balance_due > 0 ? "red" : "green"}
+          color={(totals?.balance_due ?? 0) > 0 ? "red" : "green"}
         />
       </div>
 
@@ -292,14 +277,14 @@ export function ReportCustomerTab({
         <div className="grid gap-4 lg:grid-cols-3 w-full min-w-0 max-w-full overflow-hidden">
           {/* Top 5 Customers Bar Chart */}
           <div className="lg:col-span-2 rounded-2xl border border-slate-200/80 bg-white p-3.5 sm:p-5 shadow-sm min-w-0 max-w-full overflow-hidden w-full">
-            <div className="flex items-center justify-between pb-2.5 mb-2 border-b border-slate-100 min-w-0 gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 mb-2 border-b border-slate-100 min-w-0 gap-2">
               <div className="flex items-center gap-2 min-w-0">
                 <div className="flex size-7 sm:size-8 shrink-0 items-center justify-center rounded-lg bg-purple-50 text-[#7c3aed]">
                   <Award className="size-4" />
                 </div>
                 <div className="min-w-0">
                   <h4 className="text-xs sm:text-sm font-bold text-slate-800 truncate">
-                    Top Customers by Revenue
+                    Top Customers by Billing
                   </h4>
                   <p className="text-[11px] text-slate-400 truncate">
                     Highest spending clients
@@ -337,7 +322,7 @@ export function ReportCustomerTab({
                     type="number"
                     tickLine={false}
                     axisLine={false}
-                    tickFormatter={(val) => `₹${val >= 1000 ? `${(val / 1000).toFixed(0)}k` : val}`}
+                    tickFormatter={reportAxisMoney}
                     tick={{ fill: "#94a3b8", fontSize: 10 }}
                   />
                   <YAxis
@@ -374,7 +359,7 @@ export function ReportCustomerTab({
 
           {/* Collection Status Donut Card */}
           <div className="rounded-2xl border border-slate-200/80 bg-white p-3.5 sm:p-5 shadow-sm flex flex-col justify-between min-w-0 max-w-full overflow-hidden w-full">
-            <div className="flex items-center justify-between pb-2.5 border-b border-slate-100 min-w-0 gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-100 min-w-0 gap-2">
               <div className="flex items-center gap-2 min-w-0">
                 <div className="flex size-7 sm:size-8 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600">
                   <Wallet className="size-4" />
@@ -384,7 +369,7 @@ export function ReportCustomerTab({
                     Collection Ratio
                   </h4>
                   <p className="text-[11px] text-slate-400 truncate">
-                    Collected vs Due
+                    Applied vs Due
                   </p>
                 </div>
               </div>
@@ -441,10 +426,10 @@ export function ReportCustomerTab({
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-1.5 min-w-0">
                   <div className="size-2 rounded-full bg-[#10b981] shrink-0" />
-                  <span className="text-slate-600 font-medium truncate">Collected</span>
+                  <span className="text-slate-600 font-medium truncate">Applied to bills</span>
                 </div>
                 <span className="font-bold text-slate-800 shrink-0">
-                  {totals ? formatCurrency(totals.total_paid) : "—"}
+                  {totals ? formatCurrency(Math.max(0, totals.total_billed - totals.balance_due)) : "—"}
                 </span>
               </div>
               <div className="flex items-center justify-between">
@@ -463,91 +448,6 @@ export function ReportCustomerTab({
 
       {/* Main Customers List Card */}
       <div className="rounded-2xl border border-slate-200/80 bg-white shadow-sm overflow-hidden w-full min-w-0 max-w-full">
-        {/* Controls Bar */}
-        <div className="flex flex-col sm:flex-row gap-2.5 p-3 sm:p-4 border-b border-slate-100 bg-white items-stretch sm:items-center justify-between w-full min-w-0">
-          <div className="relative flex-1 w-full min-w-0 max-w-full sm:max-w-md">
-            <Search className="absolute left-3.5 top-3.5 size-4 text-slate-400 pointer-events-none" />
-            <Input
-              placeholder="Search by name, phone, or email…"
-              className="pl-10 pr-9 h-10 sm:h-11 rounded-xl border-slate-200 bg-slate-50/50 shadow-none focus-visible:bg-white transition-colors w-full text-xs sm:text-sm"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
-            {search && (
-              <button
-                onClick={() => setSearch("")}
-                className="absolute right-3 top-3 text-slate-400 hover:text-slate-600"
-              >
-                <X className="size-4" />
-              </button>
-            )}
-          </div>
-
-          <div className="flex items-center gap-2 w-full sm:w-auto justify-between sm:justify-end min-w-0">
-            <DropdownMenu>
-              <DropdownMenuTrigger className="inline-flex h-10 sm:h-11 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-xs sm:text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50 transition flex-1 sm:flex-initial min-w-0 truncate">
-                <span className="truncate">
-                  Sort:{" "}
-                  {sort === "recent"
-                    ? "Recent"
-                    : sort === "most_bookings"
-                      ? "Most Bookings"
-                      : sort === "highest_billed"
-                        ? "Highest Billed"
-                        : sort === "highest_due"
-                          ? "Highest Due"
-                          : "Name A-Z"}
-                </span>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="rounded-2xl w-48">
-                <DropdownMenuRadioGroup value={sort} onValueChange={setSort}>
-                  <DropdownMenuRadioItem
-                    value="recent"
-                    className="rounded-xl cursor-pointer font-medium text-xs"
-                  >
-                    Recent Booking
-                  </DropdownMenuRadioItem>
-                  <DropdownMenuRadioItem
-                    value="most_bookings"
-                    className="rounded-xl cursor-pointer font-medium text-xs"
-                  >
-                    Most Bookings
-                  </DropdownMenuRadioItem>
-                  <DropdownMenuRadioItem
-                    value="highest_billed"
-                    className="rounded-xl cursor-pointer font-medium text-xs"
-                  >
-                    Highest Billed
-                  </DropdownMenuRadioItem>
-                  <DropdownMenuRadioItem
-                    value="highest_due"
-                    className="rounded-xl cursor-pointer font-medium text-xs"
-                  >
-                    Highest Due
-                  </DropdownMenuRadioItem>
-                  <DropdownMenuRadioItem
-                    value="name"
-                    className="rounded-xl cursor-pointer font-medium text-xs"
-                  >
-                    Name A-Z
-                  </DropdownMenuRadioItem>
-                </DropdownMenuRadioGroup>
-              </DropdownMenuContent>
-            </DropdownMenu>
-
-            {customers.length > 0 && (
-              <Button
-                variant="outline"
-                onClick={exportCSV}
-                className="h-10 sm:h-11 rounded-xl border-slate-200 font-semibold text-slate-700 hover:bg-slate-50 shrink-0 text-xs sm:text-sm px-3"
-              >
-                <Download className="mr-1.5 size-3.5 text-slate-500" />
-                <span>Export</span>
-              </Button>
-            )}
-          </div>
-        </div>
-
         {/* Table / List */}
         <div className="bg-white w-full min-w-0">
           {loading ? (
@@ -784,14 +684,14 @@ export function ReportCustomerTab({
           className={cn(
             "p-0 bg-slate-50/70 border-slate-200/80 shadow-2xl flex flex-col focus:outline-none",
             isMobile
-              ? "w-full max-h-[88vh] rounded-t-[28px] border-t overflow-hidden"
+              ? "w-full max-h-[88dvh] rounded-t-[28px] border-t overflow-hidden"
               : "w-full sm:max-w-xl md:max-w-2xl h-full border-l overflow-y-auto"
           )}
         >
           {selected && (
             <div className="flex flex-col h-full w-full min-w-0 overflow-hidden">
               {/* Mobile Drag Indicator */}
-              <div className="sm:hidden flex flex-col items-center pt-2.5 pb-1 bg-white border-b border-slate-100/60 shrink-0">
+              <div className="md:hidden flex flex-col items-center pt-2.5 pb-1 bg-white border-b border-slate-100/60 shrink-0">
                 <div className="h-1.5 w-12 rounded-full bg-slate-300" />
               </div>
 
@@ -823,9 +723,7 @@ export function ReportCustomerTab({
                               : "bg-slate-50 text-slate-600 border-slate-200"
                           )}
                         >
-                          {selected.booking_count > 1
-                            ? `${selected.booking_count} Bookings`
-                            : "1 Booking"}
+                          {selected.booking_count} {selected.booking_count === 1 ? "Booking" : "Bookings"}
                         </Badge>
                       </div>
                       <p className="text-xs text-slate-500 mt-1 flex items-center gap-1.5 font-medium truncate">
@@ -893,11 +791,7 @@ export function ReportCustomerTab({
                     </h3>
                     {selected.total_billed > 0 && (
                       <span className="text-[11px] font-bold text-slate-500">
-                        {Math.min(
-                          100,
-                          Math.round((selected.total_paid / selected.total_billed) * 100)
-                        )}
-                        % Paid
+                        {collectionPercent(selected)}% Paid
                       </span>
                     )}
                   </div>
@@ -954,19 +848,7 @@ export function ReportCustomerTab({
 
                   {/* Progress Meter */}
                   {selected.total_billed > 0 && (
-                    <div className="w-full bg-slate-100 h-2 rounded-full overflow-hidden">
-                      <div
-                        className="bg-gradient-to-r from-[#7c3aed] to-emerald-500 h-full rounded-full transition-all duration-300"
-                        style={{
-                          width: `${Math.min(
-                            100,
-                            Math.round(
-                              (selected.total_paid / selected.total_billed) * 100
-                            )
-                          )}%`,
-                        }}
-                      />
-                    </div>
+                    <Progress aria-label="Billed amount collected" value={collectionPercent(selected)} />
                   )}
                 </div>
 
@@ -1021,32 +903,11 @@ export function ReportCustomerTab({
                     </div>
                   ) : (
                     <div className="space-y-3">
-                      {selected.bookings.map((b: any) => {
-                        const services = (b.booking_services ?? []) as any[]
-                        const charges = (b.booking_additional_charges ??
-                          []) as any[]
-                        const payments = (b.booking_payments ?? []) as any[]
-                        const serviceTotal = services.reduce(
-                          (s: number, sv: any) =>
-                            s +
-                            (sv.unit_price ?? sv.service?.price ?? 0) *
-                              (sv.quantity ?? 1),
-                          0
-                        )
-                        const chargesTotal = charges.reduce(
-                          (s: number, ch: any) =>
-                            s + (ch.rate ?? 0) * (ch.quantity ?? 1),
-                          0
-                        )
-                        const billed =
-                          serviceTotal + chargesTotal - Number(b.discount ?? 0)
-                        const paid = payments.reduce(
-                          (s: number, p: any) => s + Number(p.amount),
-                          0
-                        )
-                        const due = billed - paid
+                      {selected.bookings.map((b) => {
+                        const services = (b.booking_services ?? [])
+                        const { billed, paid, due, booking_payments: payments = [] } = b
                         const serviceNames = services
-                          .map((s: any) => s.service?.service_name)
+                          .map((s) => s.service?.service_name)
                           .filter(Boolean)
 
                         const isNavigable =
@@ -1078,7 +939,7 @@ export function ReportCustomerTab({
                                 </div>
                                 {serviceNames.length > 0 && (
                                   <div className="flex flex-wrap gap-1 mt-1.5">
-                                    {serviceNames.map((n: string) => (
+                                    {serviceNames.map((n) => (
                                       <span
                                         key={n}
                                         className="text-[10px] rounded-md bg-purple-50 text-[#7c3aed] px-2 py-0.5 font-semibold border border-purple-100 truncate max-w-[120px]"
@@ -1142,7 +1003,7 @@ export function ReportCustomerTab({
                                 <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
                                   Payments Recorded
                                 </p>
-                                {payments.map((p: any) => (
+                                {payments.map((p) => (
                                   <div
                                     key={p.id}
                                     className="flex items-center justify-between text-xs min-w-0 gap-2"
@@ -1180,6 +1041,8 @@ export function ReportCustomerTab({
           )}
         </SheetContent>
       </Sheet>
-    </div>
+        </>
+      )}
+    </section>
   )
 }

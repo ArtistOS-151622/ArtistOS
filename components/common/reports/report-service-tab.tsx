@@ -4,7 +4,6 @@ import { useState, useEffect, useMemo } from "react"
 import useSWR from "swr"
 import { useRouter } from "next/navigation"
 import {
-  Search,
   Flower2,
   TrendingUp,
   Hash,
@@ -12,7 +11,6 @@ import {
   Calendar,
   Clock,
   BookOpen,
-  Download,
   X,
   Sparkles,
   PieChart as PieChartIcon,
@@ -28,8 +26,6 @@ import {
   XAxis,
   YAxis,
 } from "recharts"
-import { Input } from "@/components/ui/input"
-import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import {
   Sheet,
@@ -38,13 +34,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet"
 import { useIsMobile } from "@/lib/hooks/use-is-mobile"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
+import { ReportToolbar, ReportError, exportReportCsv, reportAxisMoney, reportMoney as formatCurrency, reportDate as formatDate } from "./report-data-view"
 import {
   ChartContainer,
   ChartTooltip,
@@ -53,23 +43,6 @@ import {
 } from "@/components/ui/chart"
 import { ReportSummaryCard } from "./report-summary-card"
 import { cn } from "@/lib/utils"
-
-function formatCurrency(n: number) {
-  return new Intl.NumberFormat("en-IN", {
-    style: "currency",
-    currency: "INR",
-    maximumFractionDigits: 0,
-  }).format(n || 0)
-}
-
-function formatDate(d: string) {
-  if (!d) return "—"
-  return new Date(d).toLocaleDateString("en-IN", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-  })
-}
 
 function formatDuration(minutes: number) {
   if (!minutes) return "—"
@@ -160,9 +133,9 @@ export function ReportServiceTab({
     params.set("start_date", dateRange.start)
     params.set("end_date", dateRange.end)
   }
-  const { data, isLoading: loading } = useSWR<{
+  const { data, error, mutate, isLoading: loading } = useSWR<{
     services: ServiceReport[]
-    totals: any
+    totals: { total_usage: number; total_services: number; total_revenue: number }
   }>(`/api/reports/services?${params}`)
 
   const totals = data?.totals
@@ -213,7 +186,7 @@ export function ReportServiceTab({
 
   const avgRevenuePerBooking = useMemo(() => {
     if (!totals || !totals.total_usage || totals.total_usage === 0) return 0
-    return Math.round((totals.total_revenue || 0) / totals.total_usage)
+    return totals.total_revenue / totals.total_usage
   }, [totals])
 
   // Export CSV
@@ -228,30 +201,33 @@ export function ReportServiceTab({
       "Average Price (INR)",
     ]
     const rows = services.map((s) => [
-      `"${s.service_name.replace(/"/g, '""')}"`,
+      s.service_name,
       s.duration_minutes,
       s.price,
       s.usage_count,
       s.total_revenue,
       s.avg_price,
     ])
-    const csvContent =
-      "data:text/csv;charset=utf-8," +
-      [headers.join(","), ...rows.map((e) => e.join(","))].join("\n")
-    const encodedUri = encodeURI(csvContent)
-    const link = document.createElement("a")
-    link.setAttribute("href", encodedUri)
-    link.setAttribute(
-      "download",
-      `services_report_${new Date().toISOString().slice(0, 10)}.csv`
-    )
-    document.body.appendChild(link)
-    link.click()
-    document.body.removeChild(link)
+    exportReportCsv("services-report", headers, rows)
   }
 
   return (
-    <div className="space-y-5 w-full min-w-0 max-w-full overflow-x-hidden">
+    <section className="min-w-0 space-y-4">
+      <ReportToolbar
+        search={search}
+        onSearch={setSearch}
+        placeholder="Search services"
+        onExport={exportCSV}
+        exportDisabled={loading || search !== debouncedSearch || !!error || !services.length}
+        filters={[{ label: "Sort by", value: sort, onChange: setSort, options: [
+            { value: "most_used", label: "Most booked" },
+            { value: "most_revenue", label: "Highest revenue" },
+            { value: "price_high", label: "Price high to low" },
+            { value: "name", label: "Name A–Z" },
+        ] }]}
+      />
+      {error ? <ReportError retry={() => void mutate()} /> : (
+        <>
       {/* Summary KPI Cards */}
       <div className="grid grid-cols-2 gap-2.5 sm:gap-3.5 lg:grid-cols-4 w-full min-w-0">
         <ReportSummaryCard
@@ -264,19 +240,19 @@ export function ReportServiceTab({
         <ReportSummaryCard
           label="Total Booked"
           value={totals ? `${totals.total_usage} times` : "—"}
-          subLabel={totals ? "Volume generated" : undefined}
+          subLabel={totals ? "Service bookings" : undefined}
           icon={<Hash className="size-4 sm:size-5" />}
           color="blue"
         />
         <ReportSummaryCard
           label="Total Revenue"
           value={totals ? formatCurrency(totals.total_revenue) : "—"}
-          subLabel={totals ? "From sales" : undefined}
+          subLabel={totals ? "Before discounts" : undefined}
           icon={<TrendingUp className="size-4 sm:size-5" />}
           color="green"
         />
         <ReportSummaryCard
-          label="Avg Ticket"
+          label="Average revenue"
           value={totals ? formatCurrency(avgRevenuePerBooking) : "—"}
           subLabel="Per booking"
           icon={<Sparkles className="size-4 sm:size-5" />}
@@ -289,7 +265,7 @@ export function ReportServiceTab({
         <div className="grid gap-4 lg:grid-cols-3 w-full min-w-0 max-w-full overflow-hidden">
           {/* Top Services Bar Chart */}
           <div className="lg:col-span-2 rounded-2xl border border-slate-200/80 bg-white p-3.5 sm:p-5 shadow-sm min-w-0 max-w-full overflow-hidden w-full">
-            <div className="flex items-center justify-between pb-2.5 mb-2 border-b border-slate-100 min-w-0 gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 mb-2 border-b border-slate-100 min-w-0 gap-2">
               <div className="flex items-center gap-2 min-w-0">
                 <div className="flex size-7 sm:size-8 shrink-0 items-center justify-center rounded-lg bg-purple-50 text-[#7c3aed]">
                   <TrendingUp className="size-4" />
@@ -328,9 +304,7 @@ export function ReportServiceTab({
                     type="number"
                     tickLine={false}
                     axisLine={false}
-                    tickFormatter={(val) =>
-                      `₹${val >= 1000 ? `${(val / 1000).toFixed(0)}k` : val}`
-                    }
+                    tickFormatter={reportAxisMoney}
                     tick={{ fill: "#94a3b8", fontSize: 10 }}
                   />
                   <YAxis
@@ -361,7 +335,7 @@ export function ReportServiceTab({
 
           {/* Revenue Distribution Donut Chart */}
           <div className="rounded-2xl border border-slate-200/80 bg-white p-3.5 sm:p-5 shadow-sm flex flex-col justify-between min-w-0 max-w-full overflow-hidden w-full">
-            <div className="flex items-center justify-between pb-2.5 border-b border-slate-100 min-w-0 gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-100 min-w-0 gap-2">
               <div className="flex items-center gap-2 min-w-0">
                 <div className="flex size-7 sm:size-8 shrink-0 items-center justify-center rounded-lg bg-sky-50 text-sky-600">
                   <PieChartIcon className="size-4" />
@@ -436,83 +410,6 @@ export function ReportServiceTab({
 
       {/* Services List Table Card */}
       <div className="rounded-2xl border border-slate-200/80 bg-white shadow-sm overflow-hidden w-full min-w-0 max-w-full">
-        {/* Controls */}
-        <div className="flex flex-col sm:flex-row gap-2.5 p-3 sm:p-4 border-b border-slate-100 bg-white items-stretch sm:items-center justify-between w-full min-w-0">
-          <div className="relative flex-1 w-full min-w-0 max-w-full sm:max-w-md">
-            <Search className="absolute left-3.5 top-3.5 size-4 text-slate-400 pointer-events-none" />
-            <Input
-              placeholder="Search services by title…"
-              className="pl-10 pr-9 h-10 sm:h-11 rounded-xl border-slate-200 bg-slate-50/50 shadow-none focus-visible:bg-white transition-colors w-full text-xs sm:text-sm"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
-            {search && (
-              <button
-                onClick={() => setSearch("")}
-                className="absolute right-3 top-3 text-slate-400 hover:text-slate-600"
-              >
-                <X className="size-4" />
-              </button>
-            )}
-          </div>
-
-          <div className="flex items-center gap-2 w-full sm:w-auto justify-between sm:justify-end min-w-0">
-            <DropdownMenu>
-              <DropdownMenuTrigger className="inline-flex h-10 sm:h-11 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-xs sm:text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50 transition flex-1 sm:flex-initial min-w-0 truncate">
-                <span className="truncate">
-                  Sort:{" "}
-                  {sort === "most_used"
-                    ? "Most Booked"
-                    : sort === "most_revenue"
-                      ? "Highest Revenue"
-                      : sort === "price_high"
-                        ? "Price High-Low"
-                        : "Name A-Z"}
-                </span>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="rounded-2xl w-48">
-                <DropdownMenuRadioGroup value={sort} onValueChange={setSort}>
-                  <DropdownMenuRadioItem
-                    value="most_used"
-                    className="rounded-xl cursor-pointer font-medium text-xs"
-                  >
-                    Most Booked
-                  </DropdownMenuRadioItem>
-                  <DropdownMenuRadioItem
-                    value="most_revenue"
-                    className="rounded-xl cursor-pointer font-medium text-xs"
-                  >
-                    Highest Revenue
-                  </DropdownMenuRadioItem>
-                  <DropdownMenuRadioItem
-                    value="price_high"
-                    className="rounded-xl cursor-pointer font-medium text-xs"
-                  >
-                    Price High to Low
-                  </DropdownMenuRadioItem>
-                  <DropdownMenuRadioItem
-                    value="name"
-                    className="rounded-xl cursor-pointer font-medium text-xs"
-                  >
-                    Name A-Z
-                  </DropdownMenuRadioItem>
-                </DropdownMenuRadioGroup>
-              </DropdownMenuContent>
-            </DropdownMenu>
-
-            {services.length > 0 && (
-              <Button
-                variant="outline"
-                onClick={exportCSV}
-                className="h-10 sm:h-11 rounded-xl border-slate-200 font-semibold text-slate-700 hover:bg-slate-50 shrink-0 text-xs sm:text-sm px-3"
-              >
-                <Download className="mr-1.5 size-3.5 text-slate-500" />
-                <span>Export</span>
-              </Button>
-            )}
-          </div>
-        </div>
-
         {/* Table / List */}
         <div className="bg-white w-full min-w-0">
           {loading ? (
@@ -686,14 +583,14 @@ export function ReportServiceTab({
           className={cn(
             "p-0 bg-slate-50/70 border-slate-200/80 shadow-2xl flex flex-col focus:outline-none",
             isMobile
-              ? "w-full max-h-[88vh] rounded-t-[28px] border-t overflow-hidden"
+              ? "w-full max-h-[88dvh] rounded-t-[28px] border-t overflow-hidden"
               : "w-full sm:max-w-xl md:max-w-2xl h-full border-l overflow-y-auto"
           )}
         >
           {selected && (
             <div className="flex flex-col h-full w-full min-w-0 overflow-hidden">
               {/* Mobile Drag Indicator */}
-              <div className="sm:hidden flex flex-col items-center pt-2.5 pb-1 bg-white border-b border-slate-100/60 shrink-0">
+              <div className="md:hidden flex flex-col items-center pt-2.5 pb-1 bg-white border-b border-slate-100/60 shrink-0">
                 <div className="h-1.5 w-12 rounded-full bg-slate-300" />
               </div>
 
@@ -844,6 +741,8 @@ export function ReportServiceTab({
           )}
         </SheetContent>
       </Sheet>
-    </div>
+        </>
+      )}
+    </section>
   )
 }

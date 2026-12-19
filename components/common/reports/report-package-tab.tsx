@@ -4,7 +4,6 @@ import { useState } from "react"
 import { CalendarClock, CircleCheck, IndianRupee, Package, Wallet } from "lucide-react"
 
 import { balance, due, status, usePackages } from "@/components/common/services/package-data"
-import { FormDropdown } from "@/components/common/shared/form-dropdown"
 import { Badge } from "@/components/ui/badge"
 import { todayInIndia } from "@/server/src/shared/customer-dates"
 import { ReportEntry, ReportList, ReportToolbar, exportReportCsv, reportMoney, type ReportDateRange } from "./report-data-view"
@@ -70,9 +69,11 @@ export function ReportPackageTab({ dateRange }: { dateRange: ReportDateRange }) 
     <section className="space-y-4" aria-label="Package report">
       <ReportToolbar search={search} onSearch={setSearch} placeholder="Search packages" exportDisabled={!rows.length || !!error}
         onExport={() => exportReportCsv("package-report", ["Package", "Sold", "Active", "Expiring soon", "Collected (INR)", "Outstanding (INR)", "Visits used", "Visits reserved", "Unused limited visits", "Includes unlimited visits"],
-          rows.map((row) => [row.name, row.sold, row.active, row.expiring, row.collected, row.due, row.used, row.reserved, row.unused, row.hasUnlimited ? "Yes" : "No"]))}>
-        <FormDropdown label="Sort by" value={sort} options={sorts} onChange={setSort} containerClassName="w-full min-w-0 sm:w-48" />
-      </ReportToolbar>
+          rows.map((row) => [row.name, row.sold, row.active, row.expiring, row.collected, row.due, row.used, row.reserved, row.unused, row.hasUnlimited ? "Yes" : "No"]))}
+        filters={[
+          { label: "Sort by", value: sort, options: sorts, onChange: setSort },
+        ]}
+      />
 
       {!isLoading && !error && (
         <>
@@ -83,7 +84,6 @@ export function ReportPackageTab({ dateRange }: { dateRange: ReportDateRange }) 
             <ReportSummaryCard label="Active" value={String(rows.reduce((sum, row) => sum + row.active, 0))} icon={<CircleCheck className="size-4" />} color="blue" />
             <ReportSummaryCard label="Expiring soon" value={String(rows.reduce((sum, row) => sum + row.expiring, 0))} icon={<CalendarClock className="size-4" />} color="amber" />
           </div>
-          <p className="text-xs text-slate-600">Payments use collection dates. Status, balances and visits reflect the current state of purchases made during the selected period.</p>
           <ReportFeeChart title="Top packages by payments received" rows={rows.map((row) => ({ name: row.name, amount: row.collected }))} />
         </>
       )}

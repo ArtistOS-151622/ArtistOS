@@ -1,5 +1,5 @@
 import { createDbClient } from "#src/integrations/supabase.js"
-import { badRequest } from "#src/utils/api-error.js"
+import { fetchRows, validatePeriod } from "./report-queries.js"
 
 /*
  * Report aggregates for the Reports page. Rows are loaded per artist and summed
@@ -62,11 +62,12 @@ const PAYMENT_BOOKING_FIELDS = `
   booking_additional_charges(id, charge_name, quantity, rate)
 `
 
-const inRange = (date, startDate, endDate) => Boolean(date) && date >= startDate && date <= endDate
+const inRange = (date, startDate, endDate) => (!startDate || date >= startDate) && (!endDate || date <= endDate)
 const byDateDesc = (a, b) => b.booking_date?.localeCompare(a.booking_date ?? "") ?? 0
 
 /** Services + additional charges - discount. */
 function totalBilled(booking) {
+  if (booking?.status === "cancelled") return 0
   const serviceTotal = (booking?.booking_services ?? []).reduce(
     (sum, s) => sum + (s.unit_price ?? s.service?.price ?? 0) * (s.quantity ?? 1),
     0
@@ -75,7 +76,7 @@ function totalBilled(booking) {
     (sum, c) => sum + (c.rate ?? 0) * (c.quantity ?? 1),
     0
   )
-  return serviceTotal + chargesTotal - Number(booking?.discount ?? 0)
+  return Math.max(0, Math.round((serviceTotal + chargesTotal - Number(booking?.discount ?? 0)) * 100) / 100)
 }
 
 const serviceNames = (booking) =>
@@ -99,30 +100,30 @@ const recentFirst = (a, b) => (b.last_booking_date ?? "").localeCompare(a.last_b
 
 /** sort: most_bookings | highest_billed | highest_due | name | default most recent booking. */
 export async function customersReport(userId, { search, startDate, endDate, sort }) {
-  let query = createDbClient().from("customers").select(CUSTOMER_FIELDS).eq("user_id", userId)
-  if (search) {
-    query = query.or(`customer_name.ilike.%${search}%,phone.ilike.%${search}%,email.ilike.%${search}%`)
-  }
-
-  const { data: customers, error } = await query
-  if (error) throw badRequest(error.message)
-
-  const enriched = (customers ?? []).map((c) => {
-    const bookings = c.bookings ?? []
-    const filteredBookings =
-      startDate && endDate ? bookings.filter((b) => b.booking_date >= startDate && b.booking_date <= endDate) : bookings
+  validatePeriod(startDate, endDate)
+  const db = createDbClient()
+  const customers = await fetchRows(() => db.from("customers").select(CUSTOMER_FIELDS).eq("user_id", userId))
+  const needle = search?.trim().toLowerCase()
+  const enriched = []
+  for (const c of customers) {
+    if (needle && ![c.customer_name, c.phone, c.alt_phone, c.email].some((field) => field?.toLowerCase().includes(needle))) continue
+    const matching = (c.bookings ?? []).filter((b) => inRange(b.booking_date, startDate, endDate)).sort(byDateDesc)
+    if ((startDate || endDate) && !matching.length) continue
 
     let total_billed = 0
     let total_paid = 0
-    for (const b of filteredBookings) {
-      total_billed += totalBilled(b)
-      total_paid += (b.booking_payments ?? []).reduce((sum, p) => sum + Number(p.amount ?? 0), 0)
-    }
+    let balance_due = 0
+    const bookings = matching.map((b) => {
+      const billed = totalBilled(b)
+      const paid = (b.booking_payments ?? []).reduce((sum, p) => sum + Number(p.amount ?? 0), 0)
+      total_billed += billed
+      total_paid += paid
+      const due = Math.max(0, Math.round((billed - paid) * 100) / 100)
+      balance_due += due
+      return { ...b, billed, paid, due }
+    })
 
-    const allBookingDates = bookings.map((b) => b.booking_date).filter(Boolean)
-    const last_booking_date = allBookingDates.length ? allBookingDates.sort().reverse()[0] : null
-
-    return {
+    enriched.push({
       id: c.id,
       customer_name: c.customer_name,
       phone: c.phone,
@@ -131,14 +132,14 @@ export async function customersReport(userId, { search, startDate, endDate, sort
       address: c.address,
       reference_by: c.reference_by,
       created_at: c.created_at,
-      booking_count: filteredBookings.length,
+      booking_count: bookings.length,
       total_billed,
       total_paid,
-      balance_due: total_billed - total_paid,
-      last_booking_date,
-      bookings: bookings.sort(byDateDesc),
-    }
-  })
+      balance_due,
+      last_booking_date: bookings[0]?.booking_date ?? null,
+      bookings,
+    })
+  }
 
   const sorted = [...enriched].sort(CUSTOMER_SORTS[sort] ?? recentFirst)
 
@@ -163,17 +164,13 @@ const mostUsed = (a, b) => b.usage_count - a.usage_count
 
 /** sort: most_revenue | name | price_high | default most used. */
 export async function servicesReport(userId, { search, startDate, endDate, sort }) {
-  const { data: services, error } = await createDbClient()
-    .from("services")
-    .select(SERVICE_FIELDS)
-    .eq("user_id", userId)
-  if (error) throw badRequest(error.message)
-
-  const enriched = (services ?? []).map((svc) => {
-    const usages = svc.booking_services ?? []
-    const filteredUsages =
-      startDate && endDate ? usages.filter((u) => inRange(u.booking?.booking_date, startDate, endDate)) : usages
-
+  validatePeriod(startDate, endDate)
+  const db = createDbClient()
+  const services = await fetchRows(() => db.from("services").select(SERVICE_FIELDS).eq("user_id", userId))
+  const enriched = services.map((svc) => {
+    const filteredUsages = (svc.booking_services ?? []).filter((u) =>
+      u.booking && u.booking.status !== "cancelled" && inRange(u.booking.booking_date, startDate, endDate)
+    )
     const usage_count = filteredUsages.length
     const total_revenue = filteredUsages.reduce((sum, u) => sum + (u.unit_price ?? svc.price ?? 0) * (u.quantity ?? 1), 0)
 
@@ -203,9 +200,9 @@ export async function servicesReport(userId, { search, startDate, endDate, sort 
     }
   })
 
-  const filtered = search
-    ? enriched.filter((s) => s.service_name.toLowerCase().includes(search.toLowerCase()))
-    : enriched
+  const filtered = enriched.filter((s) =>
+    ((!startDate && !endDate) || s.usage_count > 0) && (!search || s.service_name.toLowerCase().includes(search.toLowerCase()))
+  )
   const sorted = [...filtered].sort(SERVICE_SORTS[sort] ?? mostUsed)
 
   return {
@@ -220,42 +217,31 @@ export async function servicesReport(userId, { search, startDate, endDate, sort 
 
 /** paymentType: "all" or a payment_type value. view: "pending" also returns the pending-bookings list. */
 export async function paymentsReport(userId, { search, startDate, endDate, paymentType, view }) {
-  const supabase = createDbClient()
+  validatePeriod(startDate, endDate)
+  const db = createDbClient()
+  function byPeriod(query, column) {
+    if (startDate) query = query.gte(column, startDate)
+    if (endDate) query = query.lte(column, endDate)
+    return query.order(column, { ascending: false })
+  }
 
-  let paymentQuery = supabase
-    .from("booking_payments")
-    .select(
-      `
-      id,
-      payment_type,
-      payment_method,
-      amount,
-      payment_date,
-      remark,
-      created_at,
-      booking:bookings(${PAYMENT_BOOKING_FIELDS})
-    `
-    )
-    .eq("user_id", userId)
-    .order("payment_date", { ascending: false })
+  const [received, bookings] = await Promise.all([
+    fetchRows(() => {
+      let query = db.from("booking_payments")
+        .select(`id, payment_type, payment_method, amount, payment_date, remark, created_at,
+          booking:bookings(${PAYMENT_BOOKING_FIELDS})`)
+        .eq("user_id", userId)
+      if (paymentType && paymentType !== "all") query = query.eq("payment_type", paymentType)
+      return byPeriod(query, "payment_date")
+    }),
+    // All installments count toward the current balance of bookings in this period.
+    fetchRows(() => byPeriod(db.from("bookings")
+      .select(`${PAYMENT_BOOKING_FIELDS}, booking_payments(id, amount, payment_type, payment_date)`)
+      .eq("user_id", userId)
+      .neq("status", "cancelled"), "booking_date")),
+  ])
 
-  if (startDate && endDate) paymentQuery = paymentQuery.gte("payment_date", startDate).lte("payment_date", endDate)
-  if (paymentType !== "all") paymentQuery = paymentQuery.eq("payment_type", paymentType)
-
-  // Bookings with a balance due. Needed in both views: the "Pending" stat card and
-  // the tab badge always show its total and count.
-  const pendingQuery = supabase
-    .from("bookings")
-    .select(`${PAYMENT_BOOKING_FIELDS}, booking_payments(id, amount, payment_type, payment_date)`)
-    .eq("user_id", userId)
-    .neq("status", "cancelled")
-    .order("booking_date", { ascending: false })
-
-  const [paymentsRes, pendingRes] = await Promise.all([paymentQuery, pendingQuery])
-  if (paymentsRes.error) throw badRequest(paymentsRes.error.message)
-  if (pendingRes.error) throw badRequest(pendingRes.error.message)
-
-  const payments = (paymentsRes.data ?? [])
+  const payments = received
     .map((p) => {
       const booking = p.booking
       return {
@@ -278,7 +264,7 @@ export async function paymentsReport(userId, { search, startDate, endDate, payme
     })
     .filter((p) => matchesSearch(search, p.customer_name, p.services))
 
-  const pendingBookings = (pendingRes.data ?? [])
+  const pendingBookings = bookings
     .map((b) => {
       const pmts = b.booking_payments ?? []
       const billed = totalBilled(b)
@@ -293,7 +279,7 @@ export async function paymentsReport(userId, { search, startDate, endDate, payme
         services: serviceNames(b),
         total_billed: billed,
         total_paid: paid,
-        balance_due: billed - paid,
+        balance_due: Math.round((billed - paid) * 100) / 100,
         payments: pmts,
       }
     })
